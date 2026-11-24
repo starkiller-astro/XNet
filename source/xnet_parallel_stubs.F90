@@ -1,5 +1,5 @@
 !***************************************************************************************************
-! parallel_stubs.f90 06/27/18
+! xnet_parallel_stubs.F90 06/27/18
 ! These wrappers are used so that a non-MPI version can coexist with the MPI version.
 ! Ported from https://github.com/AMReX-Codes/amrex/blob/master/Src/F_BaseLib/parallel_stubs.f90 
 !***************************************************************************************************

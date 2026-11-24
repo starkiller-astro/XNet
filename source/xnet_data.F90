@@ -1,5 +1,5 @@
 !***************************************************************************************************
-! xnet_data.f90 10/18/17
+! xnet_data.F90 10/18/17
 ! This file contains the nuclear and reaction data structures and the subroutines which read in the
 ! data and allocate the arrays.
 !***************************************************************************************************

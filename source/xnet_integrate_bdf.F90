@@ -1,5 +1,5 @@
 !***************************************************************************************************
-! xnet_integrate_bdf.f90 10/18/17
+! xnet_integrate_bdf.F90 10/18/17
 ! Backward differentiation formula ("Gear" methods; BDF) solver
 !
 ! The routines in this file perform the BDF time integration for the thermonuclear reaction network.

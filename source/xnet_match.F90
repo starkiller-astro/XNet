@@ -1,5 +1,5 @@
 !***************************************************************************************************
-! xnet_match.f90 10/18/17
+! xnet_match.F90 10/18/17
 ! This file containes the data structures and input routines for matching reactions which involve
 ! the same nuclei (forward and reverse reactions as well as reactions with multiple components).
 !***************************************************************************************************

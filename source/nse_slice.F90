@@ -1,5 +1,5 @@
 !***************************************************************************************************
-! nse_slice.f90 10/18/17
+! nse_slice.F90 10/18/17
 ! The program is an example driver to the provided NSE routines.
 !
 ! For a given density, temperature,  and Ye, this program solves for NSE

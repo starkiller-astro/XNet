@@ -7,7 +7,7 @@
 ! them to XNet units (MeV per nucleon, GK).
 !
 ! The generic eos_update below updates XNet zone state and calls the provider through eosx; it
-! keeps its historical name and is not the provider module.
+! is not the provider module.
 !***************************************************************************************************
 
 #include "xnet_macros.fh"

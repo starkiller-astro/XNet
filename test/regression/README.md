@@ -9,33 +9,6 @@ self-heating calculations, the `batch_alpha` serial zone-batching case, and one
 SN160 trajectory initialized through NSE. A separate process test exercises
 the standalone `xnse` program.
 
-## Bundled history readers
-
-`test_history_readers.py` additionally requires NumPy, which the bundled
-readers already use; these tests skip when NumPy is absent. Run them with:
-
-```bash
-python3 -m pytest test/regression/test_history_readers.py --xnet-executable=/path/to/xnet
-```
-
-The test writes fresh one-zone public alpha histories with zero, two (reordered),
-and fourteen selected ASCII species. It compares all scalar columns and selected
-mass fractions between binary and ASCII output at their printed precision,
-checks the final state against the diagnostic, and exercises `last=True`,
-empty and single-step histories, zero fluxes, and the older five-scalar binary
-layout using modified copies of fresh records. Corrupt record trailers,
-truncation, foreign byte order, and eight-byte markers must raise `ValueError`.
-
-`read_ts_file` supports native-endian four-byte sequential record markers and
-integers with eight-byte reals. It consumes the current `sqnu` scalar without
-adding it to the established ten-item return tuple. The five-scalar layout
-still written by `nse_slice` is recognized by its record length. Other compiler
-record conventions (including split subrecords), byte orders, and layouts are
-unsupported. `last=True` checks the headers, file-length alignment, and final
-record; it does not scan intervening step records. The ASCII reader follows
-the fixed widths in `xnet_output`, handles any selected species count, and
-exposes the two iteration counters as `I` and `t` in the structured data.
-
 ## Prerequisites and command
 
 Use Python 3.11 or newer and install the single test dependency:
@@ -62,6 +35,12 @@ python3 -m pytest test/regression/test_xnet_regression.py
 
 The suite enforces a 30-second per-case process timeout. Use
 `--xnet-timeout=SECONDS` to change it deliberately.
+
+For commands and coverage, see [isolated runs](#isolated-execution-and-retained-output),
+[history readers](#bundled-history-readers), [comparison policy](#comparison-policy-and-reference-status),
+[NSE checks](#nse-runtime-behavior-coverage) and [current limits](#current-limits-and-next-cases).
+The [historical records](#historical-inputs-and-characterization) retain the original
+input assembly, build commands and characterization results.
 
 ## Isolated execution and retained output
 
@@ -97,6 +76,296 @@ The runner classifies invalid definitions, paths, and preparation as setup
 failures; timeouts, signals, nonzero status, and missing/empty required output
 as execution failures; missing or malformed diagnostic structure as parsing
 failures; and out-of-policy values or invariants as comparison failures.
+
+## Bundled history readers
+
+`test_history_readers.py` additionally requires NumPy, which the bundled
+readers already use; these tests skip when NumPy is absent. Run them with:
+
+```bash
+python3 -m pytest test/regression/test_history_readers.py --xnet-executable=/path/to/xnet
+```
+
+The test writes fresh one-zone public alpha histories with zero, two (reordered),
+and fourteen selected ASCII species. It compares all scalar columns and selected
+mass fractions between binary and ASCII output at their printed precision,
+checks the final state against the diagnostic, and exercises `last=True`,
+empty and single-step histories, zero fluxes, and the older five-scalar binary
+layout using modified copies of fresh records. Corrupt record trailers,
+truncation, foreign byte order, and eight-byte markers must raise `ValueError`.
+
+`read_ts_file` supports native-endian four-byte sequential record markers and
+integers with eight-byte reals. It consumes the current `sqnu` scalar without
+adding it to the established ten-item return tuple. The five-scalar layout
+still written by `nse_slice` is recognized by its record length. Other compiler
+record conventions (including split subrecords), byte orders, and layouts are
+unsupported. `last=True` checks the headers, file-length alignment, and final
+record; it does not scan intervening step records. The ASCII reader follows
+the fixed widths in `xnet_output`, handles any selected species count, and
+exposes the two iteration counters as `I` and `t` in the structured data.
+
+## Comparison policy and reference status
+
+The historical script deletes the `Timers Summary:` heading plus the next 14
+lines, performs an exact whole-file diff, warns on differences, and normally
+returns success. A clean checkout has no tracked
+`test/Test_Problems/Results/net_diag_tnsn_alpha`, so no historical numerical
+reference with compiler or platform provenance is available for either
+trajectory case here.
+
+Each case has a `reference/final_state.json` characterization baseline
+generated from the tracked default serial build at its recorded revision.
+These are not independently validated scientific results. Each JSON file
+records the known compiler, platform, build selections, and input paths.
+Normal tests only read these files and never create or replace them. Cases
+that declare a reference schema bind the exact characterization status,
+generating revision and date, toolchain and resolved build selection, legacy
+assembly and solver provenance, documented input normalization, effective
+controls, the complete input inventory, and SHA-256 hashes before
+creating the work directory or executing XNet. Case identity and reference
+schema association are also setup checks, so a swapped or incomplete reference
+cannot be masked by a later process failure.
+
+The parser requires ordered final records and zone-associated counters for
+every case zone, the case-declared complete 14-, 47-, or 160-species
+structure, one
+delimited timer section per zone, and finite values. It has no default network
+species list. Case setup independently requires the same ordered species in
+`sunet`, so the network input, parsed diagnostic, and reference must agree. It
+rejects negative mass fractions and applies a coarse
+structural `|sum(X)-1|` check. The `tnsn_alpha` bound is `2.2e-8`.
+`heat_alpha` records a zone-specific bound from `7.60556005e-9` through
+`1.81105e-8`, and `tnsn_torch47` uses `1.7e-8`. Each bound is
+the sum of the half-last-place rounding bounds for that zone's printed
+baseline values. These bounds are not derived from
+XNet's per-step Newton mass-convergence control and are not claimed as
+scientific-validation thresholds.
+
+XNet emits individual mass fractions, not a separate aggregate composition-sum
+record. The regression parser sums those emitted values in output order and
+compares the result with the canonical complete-vector sum through the normal
+`mass_fraction_printed_sum` policy. It separately uses `math.fsum` for the
+structural normalization-to-one check controlled by `mass_fraction_sum_atol`.
+For `heat_sn160` and `bdf_sn160`, the printed-sum limits cover the documented
+three-configuration envelope with a compact margin; the normalization bounds
+retain the existing formatting-aware structural allowance. Neither is the BDF
+`iconvc == 3` weighted RMS convergence norm or a check of `rtol`, `atol`, or
+`ymin`.
+
+Each reference records characterized final step counts for diagnosis:
+`tnsn_alpha` records 2841 for every zone, `heat_alpha` records 654, 600, 553,
+534, 532, and 540, `tnsn_torch47` records 2928, and `bdf_sn160` records 266,
+274, 257, 231, 223, and 223. Step count is
+diagnostic-only for every case and has
+no cross-run pass/fail tolerance. Accepted-step count can vary when compiler,
+library, architecture, optimization, or floating-point rounding changes which
+tolerance-dependent convergence path is taken. Repeated results on one
+configuration cannot justify either exact equality or a portable nonzero
+bound. The parser retains the `End` step and all five source-labeled counters
+separately. It requires the counter row to name the same zone, but does not
+require TS to equal `End`: production writes `End` from `kstep`, while BDF TS
+counts attempted timesteps and legitimately exceeds the accepted-step count.
+Completion and selected endpoint values remain required.
+
+The first two values in an `End` record are distinct: the first is the
+requested target time (`tstop` in XNet), and the second is the achieved
+integration time (`t`). The BDF reference records and compares target and
+achieved time separately with their own printed-time policies, preserving a
+genuinely distinct relationship if one occurs and avoiding compounded target
+tolerance. Earlier references retain their established completion check
+against the run's requested target.
+
+The comparison also checks temperature, density, electron fraction, and an
+independent composition selection for every zone. The established
+silicon-burning anchors `si28`, `s32`, `ar36`, `ca40`, `ti44`, `cr48`, `fe52`,
+and `ni56` are retained in each zone when they exist in the case network, even
+when an anchor is below the general importance threshold. Every other species
+gates comparison in a zone exactly when that zone's characterized endpoint
+mass fraction satisfies `X >= 1e-4`. The inclusive boundary identifies species
+that carry at least 0.01% of that zone's endpoint mass while leaving smaller
+trace and intermediate abundances diagnostic-only there. Anchors are not
+required: a CNO or nova network with none of them selects its own material
+endpoint species by the same threshold.
+
+Selection is deterministic. A single pass over the complete network vector
+reported by XNet retains each anchor or above-threshold species in that vector's
+order; anchor status changes membership, not position. The reference's
+`mass_fraction_selection` object lists that exact ordered selection for every
+expected zone. The loader rejects
+missing or unknown zones, empty selections, invalid or duplicate species,
+species absent from the complete composition vector, selected species without
+tolerances, and tolerance entries unused by every zone. Case validation then
+requires each committed list to equal the selection derived from that zone's
+complete reference vector. Duplicate JSON object keys are rejected before
+schema validation so a later zone, value, or tolerance cannot silently replace
+an earlier one.
+
+The per-zone change has the following effect. The table spells out ordering as
+well as membership so reviewers can audit each list directly.
+
+| Case | Zone | Previous case-wide selection | Per-zone selection |
+| --- | --- | --- | --- |
+| `tnsn_alpha` | 1-10 | `si28, s32, ar36, ca40, ti44, cr48, fe52, ni56` | unchanged |
+| `tnsn_torch47` | 1 | `si28, s32, ar36, ca40, ti44, cr48, fe52, ni56, s31, co55` | `si28, s31, s32, ar36, ca40, ti44, cr48, fe52, co55, ni56` |
+| `heat_alpha` | 1 | `si28, s32, ar36, ca40, ti44, cr48, fe52, ni56, he4, c12, o16, mg24, zn60` | `he4, si28, s32, ar36, ca40, ti44, cr48, fe52, ni56` |
+| `heat_alpha` | 2 | same case-wide list | `he4, si28, s32, ar36, ca40, ti44, cr48, fe52, ni56, zn60` |
+| `heat_alpha` | 3 | same case-wide list | `he4, mg24, si28, s32, ar36, ca40, ti44, cr48, fe52, ni56, zn60` |
+| `heat_alpha` | 4 | same case-wide list | `he4, o16, mg24, si28, s32, ar36, ca40, ti44, cr48, fe52, ni56, zn60` |
+| `heat_alpha` | 5-6 | same case-wide list | `he4, c12, o16, mg24, si28, s32, ar36, ca40, ti44, cr48, fe52, ni56, zn60` |
+
+Thus the single-zone Torch47 case and all identical `tnsn_alpha` zones retain
+the same pass/fail coverage. In `heat_alpha`, for example, `o16` gates zones
+4-6 but remains diagnostic-only in zones 1-3. The focused tests apply the same
+sum-preserving `o16`/`c12` perturbation to zones 4 and 3 to check both outcomes;
+negative-fraction and composition-sum checks still cover the full vector.
+
+Each `final_state.json` declares `xnet-comparison-v1`. Endpoint values remain
+the one canonical `mac-gnu16` reference; comparison settings are properties of
+that same case reference, never selected by host, platform, compiler, or
+executable configuration. Scalar and selected-species settings explicitly
+declare either `exact: true` with zero tolerances, or absolute and relative
+limits. Values and limits can each be case-wide or a complete per-zone map.
+The numerical-field criterion is
+
+```text
+base allowance = atol + rtol * abs(reference)
+```
+
+Exact policies still require exact equality and receive no numerical margin.
+For non-exact scalar fields, the comparator adds only the binary ULPs involved
+in representing the actual value, reference value, and calculated allowance.
+This prevents a decimal value printed exactly at a declared boundary from
+failing because the subtraction is performed in binary floating point. It is
+not a stored decimal tolerance coefficient and has no practical effect away
+from a boundary.
+
+```text
+effective allowance = base allowance
+    + ulp(actual) + ulp(reference) + ulp(base allowance), when base allowance > 0
+pass exactly when abs(actual - reference) <= effective allowance
+```
+
+An exact policy instead uses an effective allowance of exactly zero. Complete-
+vector L1 and L-infinity gates compare directly to their stored limits; they do
+not receive the scalar ULP guard. No selected-species, vector, printed-sum, or
+normalization gate reuses another gate's slack. Every structural, association,
+finite, nonnegative, ordering, process, timeout, required-output, provenance,
+malformed-diagnostic, and independent-gate check is unchanged.
+
+Each reference contains the final mass fraction for every case-network species
+and every zone. The separate `mass_fraction_selection` and
+`mass_fraction_tolerances` mappings identify field-aware species checks without
+repeating endpoint values. A compact `all_selected` setting can cover every
+selected species, while future cases may use per-species settings when evidence
+requires them. `composition_norm_limits` optionally adds complete
+vector `L1` and `L-infinity` gates; `L2` remains diagnostic-only. Selected
+species and vector gates are independent, so either can reject a result. An
+`L-infinity` failure reports the responsible species.
+
+`composition_error_norms.json` records complete-vector `L1`, `L2`, and
+`L-infinity` norms, the `L-infinity` species, and any reference-owned vector
+limits. It is test output, not a reference-update mechanism.
+
+A three-configuration study (`mac-gnu16`, `mac-llvm`, and `etacar-gnu16`)
+provides characterization evidence for the five current cases under the
+documented serial optimized configuration. This is characterization, not
+scientific validation, and it does not establish portability outside that
+matrix. Future cases should keep one canonical endpoint, choose the coarsest
+quantitatively justified settings, preserve exact invariants, and document the
+supporting evidence rather than adding study archives or platform branches to
+this tree.
+
+A later hosted GNU 13.3.0 Ubuntu 24.04 observation extended that empirical
+envelope after exposing optimized-run variation. For each affected case, zone,
+and comparison category, the stored coefficient is derived from
+
+```text
+1.5 * max(abs(observation - canonical mac-gnu16 value))
+    + half the final printed decimal unit
+```
+
+The maximum is taken over the union of the three-configuration observations
+and the preserved `NUM-OBS-001` observations. The resulting value is rounded upward to
+two significant decimal digits. The hosted observation controls each revised
+coefficient below; the earlier maxima were smaller. The structural
+normalization row retains the canonical sum's offset from one because that gate
+compares directly with one, then adds the same cross-canonical envelope.
+
+| Policy category | Controlling maximum deviation | Half printed unit | Unrounded result | Stored coefficient |
+| --- | ---: | ---: | ---: | ---: |
+| `tnsn_torch47` z1 selected species (`co55`) | `2.800e-9` | `5e-12` | `4.2050e-9` | `4.3e-9` |
+| `tnsn_torch47` z1 L1 | `6.786e-9` | `5e-13` | `1.01795e-8` | `1.1e-8` |
+| `tnsn_torch47` z1 L-infinity (`co55`) | `2.800e-9` | `5e-13` | `4.2005e-9` | `4.3e-9` |
+| `tnsn_torch47` z1 printed sum | `3.131e-9` | `5e-13` | `4.6970e-9` | `4.7e-9` |
+| `bdf_sn160` z1 printed sum | `4.866186044e-7` | `5e-14` | `7.299279566e-7` | `7.3e-7` |
+| `bdf_sn160` z3 printed sum | `4.696526643e-7` | `5e-13` | `7.0447949645e-7` | `7.1e-7` |
+| `bdf_sn160` z3 normalization to one | canonical offset `3.01014263357e-5` plus `4.696526643e-7` | `5e-13` | `3.080590583215e-5` | `3.1e-5` |
+
+The `tnsn_torch47` selected setting remains one zone-wide `all_selected`
+coefficient because that is the existing smallest supported category. All
+unaffected BDF zones retain their prior printed-sum and normalization values.
+Canonical endpoint values, exact policies, and unrelated coefficients are
+unchanged. Zero-valued non-exact references receive only their absolute
+allowance; relative scale contributes zero. Trace values remain structurally
+required but gate as selected species only under the existing per-zone policy.
+Near-one printed sums and normalization use their independently stored
+coefficients. This remains empirical regression characterization for the
+recorded configurations, not scientific validation or a general
+compiler/platform support claim.
+
+Timer exclusion is structural rather than line-count based: only a
+`Timers Summary:` heading and immediately following timer-name/numeric-value
+rows are removed. The first non-timer row ends the exclusion, so unrelated
+diagnostic content is not hidden.
+
+## NSE runtime-behavior coverage
+
+The suite includes exactly one complete ordinary NSE-initialized evolution. The
+`nse_sn160` case uses the tracked `th_frohlich2006_nse` trajectory, whose
+initial temperature exceeds the 8 GK threshold and whose subsequent evolution
+cools below it. The supplied `ab_ye49` file differs from the trajectory's
+initial `Ye = 0.55`. The runner therefore requires the production diagnostic
+marker `Initial abundances from NSE` in addition to the normal complete-state
+comparison; silently selecting the file state cannot satisfy the case.
+
+The standalone `xnse` test supplies three ordered density/temperature/Ye rows
+and checks their association with complete state and counter output. Two
+failure probes require nonzero status for malformed input and for a
+deliberately out-of-domain electron fraction that drives NSE nonconvergence.
+These checks cover program behavior and provide characterization evidence; they
+do not scientifically validate NSE physics or screening models.
+
+## Current limits and next cases
+
+These cases establish runtime and software-behavior checks plus narrow
+numerical characterization. They do not establish broad scientific validity,
+portability, performance benchmarking, CI suitability, or support for MPI,
+threading, accelerators, log-ft rates, or networks larger than SN160. NSE
+coverage is limited to direct software invariants, one ordinary unscreened
+trajectory characterization, and deterministic process behavior; it does not
+validate screened physics. BDF coverage is limited to the characterized
+`bdf_sn160` endpoint on the recorded optimized configuration.
+
+The self-heating comparisons cover final `net_diag01` endpoints only. They do
+not inspect the evolution history in `ev_*` or binary `ts_*` output. Binary
+time-series data would require a separate decoding and comparison study before
+they could affect regression pass/fail. The Torch47 and SN160 cases change
+endpoint coverage only; their larger `ev_*` and `ts_*` outputs remain required
+for freshness but are not parsed or compared.
+
+Per-zone importance selection changes only regression classification. It does
+not change XNet calculations, establish scientific validity, or extend the
+single-compiler and single-platform characterization evidence described above.
+
+## Historical inputs and characterization
+
+These expandable records describe the inputs and earlier reference-generation
+runs. Use [the current commands](#prerequisites-and-command) for today's build
+and test invocation; the historical commands below remain tied to their named
+source revisions.
+
+<details>
+<summary>Case inputs and legacy provenance</summary>
 
 ## Case inputs and legacy provenance
 
@@ -314,219 +583,10 @@ software-equivalence checks, not registered portability or scientific cases.
 Focused parser fixtures permanently cover the short final four-zone group.
 The results are limited to the tested default serial CPU configuration.
 
-## Comparison policy and reference status
+</details>
 
-The historical script deletes the `Timers Summary:` heading plus the next 14
-lines, performs an exact whole-file diff, warns on differences, and normally
-returns success. A clean checkout has no tracked
-`test/Test_Problems/Results/net_diag_tnsn_alpha`, so no historical numerical
-reference with compiler or platform provenance is available for either
-trajectory case here.
-
-Each case has a `reference/final_state.json` characterization baseline
-generated from the tracked default serial build at its recorded revision.
-These are not independently validated scientific results. Each JSON file
-records the known compiler, platform, build selections, and input paths.
-Normal tests only read these files and never create or replace them. Cases
-that declare a reference schema bind the exact characterization status,
-generating revision and date, toolchain and resolved build selection, legacy
-assembly and solver provenance, documented input normalization, effective
-controls, the complete input inventory, and SHA-256 hashes before
-creating the work directory or executing XNet. Case identity and reference
-schema association are also setup checks, so a swapped or incomplete reference
-cannot be masked by a later process failure.
-
-The parser requires ordered final records and zone-associated counters for
-every case zone, the case-declared complete 14-, 47-, or 160-species
-structure, one
-delimited timer section per zone, and finite values. It has no default network
-species list. Case setup independently requires the same ordered species in
-`sunet`, so the network input, parsed diagnostic, and reference must agree. It
-rejects negative mass fractions and applies a coarse
-structural `|sum(X)-1|` check. The `tnsn_alpha` bound is `2.2e-8`.
-`heat_alpha` records a zone-specific bound from `7.60556005e-9` through
-`1.81105e-8`, and `tnsn_torch47` uses `1.7e-8`. Each bound is
-the sum of the half-last-place rounding bounds for that zone's printed
-baseline values. These bounds are not derived from
-XNet's per-step Newton mass-convergence control and are not claimed as
-scientific-validation thresholds.
-
-XNet emits individual mass fractions, not a separate aggregate composition-sum
-record. The regression parser sums those emitted values in output order and
-compares the result with the canonical complete-vector sum through the normal
-`mass_fraction_printed_sum` policy. It separately uses `math.fsum` for the
-structural normalization-to-one check controlled by `mass_fraction_sum_atol`.
-For `heat_sn160` and `bdf_sn160`, the printed-sum limits cover the documented
-three-configuration envelope with a compact margin; the normalization bounds
-retain the existing formatting-aware structural allowance. Neither is the BDF
-`iconvc == 3` weighted RMS convergence norm or a check of `rtol`, `atol`, or
-`ymin`.
-
-Each reference records characterized final step counts for diagnosis:
-`tnsn_alpha` records 2841 for every zone, `heat_alpha` records 654, 600, 553,
-534, 532, and 540, `tnsn_torch47` records 2928, and `bdf_sn160` records 266,
-274, 257, 231, 223, and 223. Step count is
-diagnostic-only for every case and has
-no cross-run pass/fail tolerance. Accepted-step count can vary when compiler,
-library, architecture, optimization, or floating-point rounding changes which
-tolerance-dependent convergence path is taken. Repeated results on one
-configuration cannot justify either exact equality or a portable nonzero
-bound. The parser retains the `End` step and all five source-labeled counters
-separately. It requires the counter row to name the same zone, but does not
-require TS to equal `End`: production writes `End` from `kstep`, while BDF TS
-counts attempted timesteps and legitimately exceeds the accepted-step count.
-Completion and selected endpoint values remain required.
-
-The first two values in an `End` record are distinct: the first is the
-requested target time (`tstop` in XNet), and the second is the achieved
-integration time (`t`). The BDF reference records and compares target and
-achieved time separately with their own printed-time policies, preserving a
-genuinely distinct relationship if one occurs and avoiding compounded target
-tolerance. Earlier references retain their established completion check
-against the run's requested target.
-
-The comparison also checks temperature, density, electron fraction, and an
-independent composition selection for every zone. The established
-silicon-burning anchors `si28`, `s32`, `ar36`, `ca40`, `ti44`, `cr48`, `fe52`,
-and `ni56` are retained in each zone when they exist in the case network, even
-when an anchor is below the general importance threshold. Every other species
-gates comparison in a zone exactly when that zone's characterized endpoint
-mass fraction satisfies `X >= 1e-4`. The inclusive boundary identifies species
-that carry at least 0.01% of that zone's endpoint mass while leaving smaller
-trace and intermediate abundances diagnostic-only there. Anchors are not
-required: a CNO or nova network with none of them selects its own material
-endpoint species by the same threshold.
-
-Selection is deterministic. A single pass over the complete network vector
-reported by XNet retains each anchor or above-threshold species in that vector's
-order; anchor status changes membership, not position. The reference's
-`mass_fraction_selection` object lists that exact ordered selection for every
-expected zone. The loader rejects
-missing or unknown zones, empty selections, invalid or duplicate species,
-species absent from the complete composition vector, selected species without
-tolerances, and tolerance entries unused by every zone. Case validation then
-requires each committed list to equal the selection derived from that zone's
-complete reference vector. Duplicate JSON object keys are rejected before
-schema validation so a later zone, value, or tolerance cannot silently replace
-an earlier one.
-
-The per-zone change has the following effect. The table spells out ordering as
-well as membership so reviewers can audit each list directly.
-
-| Case | Zone | Previous case-wide selection | Per-zone selection |
-| --- | --- | --- | --- |
-| `tnsn_alpha` | 1-10 | `si28, s32, ar36, ca40, ti44, cr48, fe52, ni56` | unchanged |
-| `tnsn_torch47` | 1 | `si28, s32, ar36, ca40, ti44, cr48, fe52, ni56, s31, co55` | `si28, s31, s32, ar36, ca40, ti44, cr48, fe52, co55, ni56` |
-| `heat_alpha` | 1 | `si28, s32, ar36, ca40, ti44, cr48, fe52, ni56, he4, c12, o16, mg24, zn60` | `he4, si28, s32, ar36, ca40, ti44, cr48, fe52, ni56` |
-| `heat_alpha` | 2 | same case-wide list | `he4, si28, s32, ar36, ca40, ti44, cr48, fe52, ni56, zn60` |
-| `heat_alpha` | 3 | same case-wide list | `he4, mg24, si28, s32, ar36, ca40, ti44, cr48, fe52, ni56, zn60` |
-| `heat_alpha` | 4 | same case-wide list | `he4, o16, mg24, si28, s32, ar36, ca40, ti44, cr48, fe52, ni56, zn60` |
-| `heat_alpha` | 5-6 | same case-wide list | `he4, c12, o16, mg24, si28, s32, ar36, ca40, ti44, cr48, fe52, ni56, zn60` |
-
-Thus the single-zone Torch47 case and all identical `tnsn_alpha` zones retain
-the same pass/fail coverage. In `heat_alpha`, for example, `o16` gates zones
-4-6 but remains diagnostic-only in zones 1-3. The focused tests apply the same
-sum-preserving `o16`/`c12` perturbation to zones 4 and 3 to check both outcomes;
-negative-fraction and composition-sum checks still cover the full vector.
-
-Each `final_state.json` declares `xnet-comparison-v1`. Endpoint values remain
-the one canonical `mac-gnu16` reference; comparison settings are properties of
-that same case reference, never selected by host, platform, compiler, or
-executable configuration. Scalar and selected-species settings explicitly
-declare either `exact: true` with zero tolerances, or absolute and relative
-limits. Values and limits can each be case-wide or a complete per-zone map.
-The numerical-field criterion is
-
-```text
-base allowance = atol + rtol * abs(reference)
-```
-
-Exact policies still require exact equality and receive no numerical margin.
-For non-exact scalar fields, the comparator adds only the binary ULPs involved
-in representing the actual value, reference value, and calculated allowance.
-This prevents a decimal value printed exactly at a declared boundary from
-failing because the subtraction is performed in binary floating point. It is
-not a stored decimal tolerance coefficient and has no practical effect away
-from a boundary.
-
-```text
-effective allowance = base allowance
-    + ulp(actual) + ulp(reference) + ulp(base allowance), when base allowance > 0
-pass exactly when abs(actual - reference) <= effective allowance
-```
-
-An exact policy instead uses an effective allowance of exactly zero. Complete-
-vector L1 and L-infinity gates compare directly to their stored limits; they do
-not receive the scalar ULP guard. No selected-species, vector, printed-sum, or
-normalization gate reuses another gate's slack. Every structural, association,
-finite, nonnegative, ordering, process, timeout, required-output, provenance,
-malformed-diagnostic, and independent-gate check is unchanged.
-
-Each reference contains the final mass fraction for every case-network species
-and every zone. The separate `mass_fraction_selection` and
-`mass_fraction_tolerances` mappings identify field-aware species checks without
-repeating endpoint values. A compact `all_selected` setting can cover every
-selected species, while future cases may use per-species settings when evidence
-requires them. `composition_norm_limits` optionally adds complete
-vector `L1` and `L-infinity` gates; `L2` remains diagnostic-only. Selected
-species and vector gates are independent, so either can reject a result. An
-`L-infinity` failure reports the responsible species.
-
-`composition_error_norms.json` records complete-vector `L1`, `L2`, and
-`L-infinity` norms, the `L-infinity` species, and any reference-owned vector
-limits. It is test output, not a reference-update mechanism.
-
-A three-configuration study (`mac-gnu16`, `mac-llvm`, and `etacar-gnu16`)
-provides characterization evidence for the five current cases under the
-documented serial optimized configuration. This is characterization, not
-scientific validation, and it does not establish portability outside that
-matrix. Future cases should keep one canonical endpoint, choose the coarsest
-quantitatively justified settings, preserve exact invariants, and document the
-supporting evidence rather than adding study archives or platform branches to
-this tree.
-
-A later hosted GNU 13.3.0 Ubuntu 24.04 observation extended that empirical
-envelope after exposing optimized-run variation. For each affected case, zone,
-and comparison category, the stored coefficient is derived from
-
-```text
-1.5 * max(abs(observation - canonical mac-gnu16 value))
-    + half the final printed decimal unit
-```
-
-The maximum is taken over the union of the three-configuration observations
-and the preserved `NUM-OBS-001` observations. The resulting value is rounded upward to
-two significant decimal digits. The hosted observation controls each revised
-coefficient below; the earlier maxima were smaller. The structural
-normalization row retains the canonical sum's offset from one because that gate
-compares directly with one, then adds the same cross-canonical envelope.
-
-| Policy category | Controlling maximum deviation | Half printed unit | Unrounded result | Stored coefficient |
-| --- | ---: | ---: | ---: | ---: |
-| `tnsn_torch47` z1 selected species (`co55`) | `2.800e-9` | `5e-12` | `4.2050e-9` | `4.3e-9` |
-| `tnsn_torch47` z1 L1 | `6.786e-9` | `5e-13` | `1.01795e-8` | `1.1e-8` |
-| `tnsn_torch47` z1 L-infinity (`co55`) | `2.800e-9` | `5e-13` | `4.2005e-9` | `4.3e-9` |
-| `tnsn_torch47` z1 printed sum | `3.131e-9` | `5e-13` | `4.6970e-9` | `4.7e-9` |
-| `bdf_sn160` z1 printed sum | `4.866186044e-7` | `5e-14` | `7.299279566e-7` | `7.3e-7` |
-| `bdf_sn160` z3 printed sum | `4.696526643e-7` | `5e-13` | `7.0447949645e-7` | `7.1e-7` |
-| `bdf_sn160` z3 normalization to one | canonical offset `3.01014263357e-5` plus `4.696526643e-7` | `5e-13` | `3.080590583215e-5` | `3.1e-5` |
-
-The `tnsn_torch47` selected setting remains one zone-wide `all_selected`
-coefficient because that is the existing smallest supported category. All
-unaffected BDF zones retain their prior printed-sum and normalization values.
-Canonical endpoint values, exact policies, and unrelated coefficients are
-unchanged. Zero-valued non-exact references receive only their absolute
-allowance; relative scale contributes zero. Trace values remain structurally
-required but gate as selected species only under the existing per-zone policy.
-Near-one printed sums and normalization use their independently stored
-coefficients. This remains empirical regression characterization for the
-recorded configurations, not scientific validation or a general
-compiler/platform support claim.
-
-Timer exclusion is structural rather than line-count based: only a
-`Timers Summary:` heading and immediately following timer-name/numeric-value
-rows are removed. The first non-timer row ends the exclusion, so unrelated
-diagnostic content is not hidden.
+<details>
+<summary>SN160 Backward Euler characterization evidence</summary>
 
 ## SN160 Backward Euler characterization evidence
 
@@ -660,6 +720,11 @@ The reference value was then restored. Normal execution has no reference
 creation or update path. After restoration and review fixes, the focused
 helpers passed 70 tests and the complete optimized suite passed 74 tests in
 4.94 seconds.
+
+</details>
+
+<details>
+<summary>SN160 Backward Differentiation Formula characterization evidence</summary>
 
 ## SN160 Backward Differentiation Formula characterization evidence
 
@@ -814,6 +879,11 @@ execution histories expected characterization evidence, not evidence that
 either integrator is scientifically superior. Scientific interpretation of
 the endpoint differences remains a human-maintainer decision.
 
+</details>
+
+<details>
+<summary>Torch47 characterization evidence</summary>
+
 ## Torch47 characterization evidence
 
 The Torch47 reference was generated on 2026-08-05 from revision
@@ -865,41 +935,4 @@ declaration and shares the existing loader-free validation path. A TOML
 manifest would duplicate these values while adding schema and loading code, so
 all three cases remain registered directly in Python.
 
-## NSE runtime-behavior coverage
-
-The suite includes exactly one complete ordinary NSE-initialized evolution. The
-`nse_sn160` case uses the tracked `th_frohlich2006_nse` trajectory, whose
-initial temperature exceeds the 8 GK threshold and whose subsequent evolution
-cools below it. The supplied `ab_ye49` file differs from the trajectory's
-initial `Ye = 0.55`. The runner therefore requires the production diagnostic
-marker `Initial abundances from NSE` in addition to the normal complete-state
-comparison; silently selecting the file state cannot satisfy the case.
-
-The standalone `xnse` test supplies three ordered density/temperature/Ye rows
-and checks their association with complete state and counter output. Two
-failure probes require nonzero status for malformed input and for a
-deliberately out-of-domain electron fraction that drives NSE nonconvergence.
-These checks cover program behavior and provide characterization evidence; they
-do not scientifically validate NSE physics or screening models.
-
-## Current limits and next cases
-
-These cases establish runtime and software-behavior checks plus narrow
-numerical characterization. They do not establish broad scientific validity,
-portability, performance benchmarking, CI suitability, or support for MPI,
-threading, accelerators, log-ft rates, or networks larger than SN160. NSE
-coverage is limited to direct software invariants, one ordinary unscreened
-trajectory characterization, and deterministic process behavior; it does not
-validate screened physics. BDF coverage is limited to the characterized
-`bdf_sn160` endpoint on the recorded optimized configuration.
-
-The self-heating comparisons cover final `net_diag01` endpoints only. They do
-not inspect the evolution history in `ev_*` or binary `ts_*` output. Binary
-time-series data would require a separate decoding and comparison study before
-they could affect regression pass/fail. The Torch47 and SN160 cases change
-endpoint coverage only; their larger `ev_*` and `ts_*` outputs remain required
-for freshness but are not parsed or compared.
-
-Per-zone importance selection changes only regression classification. It does
-not change XNet calculations, establish scientific validity, or extend the
-single-compiler and single-platform characterization evidence described above.
+</details>

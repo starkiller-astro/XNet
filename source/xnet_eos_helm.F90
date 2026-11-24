@@ -1,5 +1,5 @@
 !***************************************************************************************************
-! eos_helm.f90 10/18/17
+! xnet_eos_helm.F90 10/18/17
 ! Interface to HELMHOLTZ EoS.
 ! This file supplies EoS quantities for reaction-rate screening and self-heating.
 !***************************************************************************************************

@@ -1,5 +1,5 @@
 !***************************************************************************************************
-! jacobian_dense.f90 10/18/17
+! xnet_jacobian_dense.F90 10/18/17
 ! The routines in this file assume a dense Jacobian and use a dense linear algebra package.
 !
 ! The bulk of the computational cost of the network (60-95%) is the solving of the matrix equation.
@@ -7,7 +7,7 @@
 ! networks from a few dozen up to a couple hundred species, hand tuned dense solvers such as those
 ! supplied by the hardware manufacturer (often LAPACK) or third-parties like NAG, IMSL, etc. are
 ! fastest. However for larger matrices, sparse solvers are faster.
-!*******************************************************************************
+!***************************************************************************************************
 
 #include "xnet_macros.fh"
 
