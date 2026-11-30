@@ -115,7 +115,7 @@ def check_host_openmp_flags(
     # Reject the combined selector before provider paths or product recipes,
     # for standalone and library builds as well as configuration queries.
     for backend, lapack in (("CUDA", "CUBLAS"), ("HIP", "ROCM")):
-        for goal in ("xnet", "print-CPP_DEFINITION_FLAGS"):
+        for goal in ("xnet", "libxnet", "print-CPP_DEFINITION_FLAGS"):
             build = flags_work / f"target-host-{backend}-{goal}"
             result = make(
                 f"BUILD_DIR={build}", "MACHINE=generic", "PE_ENV=GNU", "MPI_MODE=OFF",
@@ -128,26 +128,170 @@ def check_host_openmp_flags(
             assert not build.exists(), result.stdout + result.stderr
 
 
+def check_external_eos(work: pathlib.Path, environment: Mapping[str, str]) -> None:
+    # A supplied thermodynamics adapter with a compile-time host module
+    # dependency. XNet still supplies xnet_eos. This checks Make, not physics.
+    host_modules = work / "host-modules"
+    host_modules.mkdir()
+    host_source = work / "host_eos_marker.f90"
+    host_source.write_text(
+        "module host_eos_marker\ninteger, parameter :: marker = 1\nend module\n",
+        encoding="utf-8",
+    )
+    require_success(subprocess.run(
+        ["gfortran", f"-J{host_modules}", "-c", str(host_source),
+         "-o", str(work / "host_eos_marker.o")],
+        text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    ))
+    supplied_eos = work / "application_eos.F90"
+    supplied_eos.write_text(
+        """module xnet_eos_interface
+  use xnet_types, only: dp
+  use host_eos_marker, only: marker
+  implicit none
+contains
+  subroutine xnet_eos_interface_initialize(nspecies,names,a,z)
+    integer, intent(in) :: nspecies
+    character(*), intent(in) :: names(nspecies)
+    real(dp), intent(in) :: a(nspecies), z(nspecies)
+  end subroutine
+  subroutine xnet_eos_interface_evaluate(nspecies,temp,rho,ye,abar,zbar,y,xext,aext,zext,cv,eta,detadt)
+    integer, intent(in) :: nspecies
+    real(dp), intent(in) :: temp, rho, ye, abar, zbar, y(nspecies), xext, aext, zext
+    real(dp), intent(out) :: cv, eta, detadt
+    cv = real(marker,dp)
+    eta = 0.0_dp
+    detadt = 0.0_dp
+  end subroutine
+  subroutine xnet_eos_interface_finalize
+  end subroutine
+end module
+""",
+        encoding="utf-8",
+    )
+    external = work / "external-eos"
+    external_options = (
+        f"BUILD_DIR={external}", "PE_ENV=GNU", "MACHINE=generic", "EOS=EXTERNAL",
+        f"EOS_SOURCE={supplied_eos}", f"EOS_MODULE_DIR={host_modules}",
+    )
+    require_success(make(*external_options, "-j4", "libxnet", "net_setup", environment=environment))
+    assert (external / "lib" / "libxnet.a").is_file()
+    assert (external / "mod" / "xnet_api.mod").is_file()
+    assert (external / "obj" / "eos" / "application_eos.o").is_file()
+    assert (external / "obj" / "eos" / "xnet_eos.o").is_file()
+    for unused in ("xnet_eos_starkiller", "actual_eos", "eos_type"):
+        assert not (external / "obj" / "eos" / f"{unused}.o").exists()
+    exported = (external / "xnet-config.mk").read_text(encoding="utf-8")
+    assert f"XNET_MODFLAGS := -I{external / 'mod'} -I{host_modules}\n" in exported
+    assert f"XNET_CPPFLAGS := -I{SOURCE} " in exported
+    external_config = (external / "config.txt").read_text(encoding="utf-8")
+    assert f"EOS_SOURCES={SOURCE / 'xnet_eos.F90'} {supplied_eos}\n" in external_config
+    assert f"-I{host_modules}" in external_config
+
+    # Recompile a changed host interface at the same path. The configuration
+    # is unchanged, but the adapter and archive must use the new module.
+    adapter_object = external / "obj" / "eos" / "application_eos.o"
+    archive = external / "lib" / "libxnet.a"
+    before = (adapter_object.stat().st_mtime_ns, archive.stat().st_mtime_ns)
+    time.sleep(0.01)
+    host_source.write_text(
+        "module host_eos_marker\ninteger, parameter :: marker = 2\nend module\n",
+        encoding="utf-8",
+    )
+    require_success(subprocess.run(
+        ["gfortran", f"-J{host_modules}", "-c", str(host_source),
+         "-o", str(work / "host_eos_marker.o")],
+        text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    ))
+    assert (host_modules / "host_eos_marker.mod").stat().st_mtime_ns > max(before)
+    require_success(make(*external_options, "-j4", "libxnet", environment=environment))
+    after = (adapter_object.stat().st_mtime_ns, archive.stat().st_mtime_ns)
+    assert all(new > old for old, new in zip(before, after)), (
+        "changed host module did not rebuild the external EOS adapter and archive",
+        before, after,
+    )
+
+    for target in ((), ("xnet",), ("xnse",), ("all",)):
+        require_failure(make(*external_options, *target, environment=environment),
+                        "EOS=EXTERNAL supports libxnet and net_setup only")
+    require_failure(
+        make(f"BUILD_DIR={work / 'external-missing-source'}", "EOS=EXTERNAL", "libxnet"),
+        "EOS_SOURCE must name",
+    )
+    reserved_eos = work / "xnet_eos.F90"
+    reserved_eos.write_text(supplied_eos.read_text(encoding="utf-8"), encoding="utf-8")
+    require_failure(
+        make(*external_options, f"BUILD_DIR={work / 'external-reserved-name'}",
+             f"EOS_SOURCE={reserved_eos}", "libxnet", environment=environment),
+        "EOS_SOURCE stem xnet_eos is reserved",
+    )
+    require_failure(
+        make(*external_options, f"EOS_MODULE_DIR={work / 'different-host-modules'}",
+             "libxnet", environment=environment),
+        "incompatible BUILD_DIR configuration",
+    )
+
+
 def check_helmholtz_openmp(work: pathlib.Path, environment: Mapping[str, str]) -> None:
     # HELMHOLTZ has shared external COMMON-block storage. Reject XNet's host
     # OpenMP mode for this provider before source paths or product rules run.
     helmholtz_source = work / "helmholtz.F90"
     helmholtz_source.write_text("! Make selection fixture; no compilation.\n", encoding="utf-8")
+    external_source = work / "application-eos.F90"
+    external_source.write_text("! Make selection fixture; no compilation.\n", encoding="utf-8")
     common = ("MACHINE=generic", "PE_ENV=GNU", "MPI_MODE=OFF", "GPU_MODE=OFF",
               "OPENACC_MODE=OFF", "OPENMP_OL_MODE=OFF", "MATRIX_SOLVER=dense",
               f"HELMHOLTZ_PATH={work}")
-    for goal in ("xnet", "print-CPP_DEFINITION_FLAGS"):
+    for goal in ("xnet", "libxnet", "print-CPP_DEFINITION_FLAGS"):
         result = make(f"BUILD_DIR={work / ('helmholtz-openmp-' + goal)}", *common,
                       "EOS=HELMHOLTZ", "OPENMP_MODE=ON", "-n", goal,
                       environment=environment)
         require_failure(result, "EOS=HELMHOLTZ does not support OPENMP_MODE=ON")
     supported = (("HELMHOLTZ", "OFF"), ("STARKILLER", "OFF"),
-                 ("STARKILLER", "ON"))
+                 ("STARKILLER", "ON"), ("EXTERNAL", "OFF"),
+                 ("EXTERNAL", "ON"))
     for eos, host_openmp in supported:
         options = (*common, f"BUILD_DIR={work / ('eos-' + eos.lower() + '-' + host_openmp.lower())}",
                    f"EOS={eos}", f"OPENMP_MODE={host_openmp}")
+        if eos == "EXTERNAL":
+            options += (f"EOS_SOURCE={external_source}",)
         require_success(make(*options, "-n", "print-CPP_DEFINITION_FLAGS",
                              environment=environment))
+
+
+def check_library_selection(
+    work: pathlib.Path, environment: Mapping[str, str], ma48_dir: pathlib.Path
+) -> None:
+    # The API belongs to the library, including when both products share a
+    # build directory. Standalone configurations must not compile API stubs.
+    unsupported = (
+        ("MPI_MODE=ON",),
+        ("GPU_MODE=ON", "GPU_BACKEND=CUDA", "GPU_LAPACK_VER=CUBLAS",
+         "OPENACC_MODE=ON", "OPENMP_MODE=ON"),
+        ("MATRIX_SOLVER=MA48", f"MA48_DIR={ma48_dir}"),
+        ("GPU_MODE=ON", "GPU_BACKEND=CUDA", "GPU_LAPACK_VER=MAGMA",
+         "OPENACC_MODE=ON"),
+    )
+    supported = ((), ("OPENMP_MODE=ON",))
+    for index, options in enumerate((*supported, *unsupported)):
+        build = work / f"api-selection-{index}"
+        common = (f"BUILD_DIR={build}", "PE_ENV=GNU", "MACHINE=generic", *options)
+        standalone = make(*common, "-n", "xnet", environment=environment)
+        require_success(standalone)
+        assert "xnet_api" not in standalone.stdout, standalone.stdout
+        if options in unsupported:
+            # Reject an unsupported library even if an old archive exists.
+            archive = build / "lib" / "libxnet.a"
+            archive.parent.mkdir(parents=True)
+            archive.write_bytes(b"old unsupported archive\n")
+            for target in ("libxnet", str(archive)):
+                require_failure(make(*common, target, environment=environment),
+                                "libxnet requires a dense solver")
+            assert not (build / "obj" / "source" / "xnet_api.o").exists()
+        else:
+            library = make(*common, "-n", "libxnet", environment=environment)
+            require_success(library)
+            assert "xnet_api.F90" in library.stdout, library.stdout
 
 
 def main() -> int:
@@ -218,6 +362,7 @@ def main() -> int:
         require_success(automatic_ma48)
         assert "BUILD_NAME = GNU-OPT-MA48" in automatic_ma48.stdout
 
+        check_library_selection(work, generic_environment, ma48_dir)
 
         explicit_name = make(
             f"BUILD_BASE={work / 'named-builds'}",
@@ -412,6 +557,7 @@ def main() -> int:
         for executable in ("xnet", "xnse", "net_setup"):
             assert (optimized / "bin" / executable).is_file()
 
+        check_external_eos(work, generic_environment)
         check_helmholtz_openmp(work, generic_environment)
 
         config = (optimized / "config.txt").read_text(encoding="utf-8")

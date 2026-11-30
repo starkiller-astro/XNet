@@ -102,6 +102,12 @@ else ifeq ($(EOS),BAHCALL)
   EOS_SRC := $(SOURCE_DIR)/xnet_eos_bahcall.F90
 else ifeq ($(EOS),HELMHOLTZ)
   EOS_SRC := $(SOURCE_DIR)/xnet_eos_helm.F90 $(abspath $(HELMHOLTZ_PATH))/helmholtz.F90
+else ifeq ($(EOS),EXTERNAL)
+  EOS_THERMO_SRC := $(abspath $(EOS_SOURCE))
+  EOS_SRC := $(SOURCE_DIR)/xnet_eos.F90 $(EOS_THERMO_SRC)
+  ifneq ($(strip $(EOS_MODULE_DIR)),)
+    EOS_MODULE_FLAGS := -I$(abspath $(EOS_MODULE_DIR))
+  endif
 endif
 
 # Jacobian filenames follow MATRIX_SOLVER directly, including PARDISO_MKL.
