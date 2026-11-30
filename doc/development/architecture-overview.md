@@ -21,8 +21,10 @@ dedicated design document.
   drivers.
 - `tools/` also contains network-building, thermodynamic, analysis, and Python
   utilities.
-- `doc/` contains formatting guidance and scientific or solver references.
-- `docs/development/` contains task-oriented development guidance.
+- `doc/` contains user guides, formatting guidance, and scientific or solver
+  references.
+- `doc/development/` contains build, test, architecture, and scientific-validation
+  notes.
 
 Production builds place objects, module files, retained preprocessing, and
 executables under a readable build directory such as `build/GNU-OPT`, or one

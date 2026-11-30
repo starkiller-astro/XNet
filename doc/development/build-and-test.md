@@ -386,7 +386,7 @@ Choose the smallest check that exercises the requirement. Record:
 - checks that remain for other compilers, parallel modes, accelerators, or
   facilities.
 
-Use `docs/development/scientific-validation.md` for changes that affect
+Use `doc/development/scientific-validation.md` for changes that affect
 physics, numerical behavior, tolerances, convergence, or performance.
 
 ## Generated and machine-specific files
