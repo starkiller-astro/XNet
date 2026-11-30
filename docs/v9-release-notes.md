@@ -144,7 +144,7 @@ requirement.
   ([#193](https://github.com/jaharris87/XNet/issues/193)).
 - Planned after v9.0: arbitrary `sunet` species ordering
   ([#186](https://github.com/jaharris87/XNet/issues/186)), GPU sparse solvers
-  and fTimer timers; see the [development plan](development/v9-plan.md).
+  and fTimer timers.
 
 The experimental surrogate checks in `test/unit/support/xnet_surrogate_checks.F90` are
 exercised by component tests but are not built into the programs or library.

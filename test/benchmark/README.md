@@ -3,7 +3,7 @@
 This directory contains the small benchmark runner introduced for issue #127.
 The runner targets historical XNet source revision
 `86e867c2a64267a674ce4fbf6a3064af39e2f4e0`; the commands below describe that
-supported input path. The [v9 plan](../../docs/development/v9-plan.md) separates
+supported input path. The [v9 development record](https://github.com/jaharris87/XNet/blob/988db5c8af8eadd24c96a0bc248bf70ec46a8a6a/docs/development/v9-plan.md) separates
 the current standalone CPU/GPU starting measurements from later application
 performance work.
 

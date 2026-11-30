@@ -92,8 +92,7 @@ integration, NSE queries, and error-handling rules.
   [build and test guidance](docs/development/build-and-test.md)
 - **Contributors and maintainers:**
   [architecture overview](docs/development/architecture-overview.md),
-  [Fortran formatting guidelines](doc/XNet_Formatting_Guidelines.md),
-  [v9 development plan](docs/development/v9-plan.md)
+  [Fortran formatting guidelines](doc/XNet_Formatting_Guidelines.md)
 
 ## Scientific Background
 
