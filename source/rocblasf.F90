@@ -3,7 +3,9 @@
 ! This file contains the module defining Fortran interfaces for the rocBLAS library
 !***************************************************************************************************
 
-module rocblasf
+#include "xnet_macros.fh"
+
+module xnet_rocblasf
   !-------------------------------------------------------------------------------------------------
   ! Interface to rocBLAS routines
   !-------------------------------------------------------------------------------------------------
@@ -17,6 +19,7 @@ module rocblasf
     rocblas_pointer_mode_device
   use hipfort_rocblas, only: &
     rocblas_create_handle, &
+    rocblas_destroy_handle, &
     rocblas_get_stream, &
     rocblas_set_stream, &
     rocblas_set_pointer_mode, &
@@ -31,7 +34,7 @@ module rocblasf
     rocblas_ddgmm, &
     rocblas_ddot_strided_batched
 
-  type(c_ptr) :: rocblas_handle
-  !$omp threadprivate(rocblas_handle)
+  type(c_ptr) :: rocblas_handle = c_null_ptr
+  !XOMP threadprivate(rocblas_handle)
 
-end module rocblasf
+end module xnet_rocblasf

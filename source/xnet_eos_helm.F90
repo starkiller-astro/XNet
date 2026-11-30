@@ -1,9 +1,10 @@
 !***************************************************************************************************
-! eos_helm.f90 10/18/17
+! xnet_eos_helm.F90 10/18/17
 ! Interface to HELMHOLTZ EoS.
-! This file contains routines which calculate EoS quantites needed to calculate screening
-! corrections for reaction rates.
+! This file supplies EoS quantities for reaction-rate screening and self-heating.
 !***************************************************************************************************
+
+#include "xnet_macros.fh"
 
 Module xnet_eos
   Use xnet_types, Only: dp
@@ -11,7 +12,7 @@ Module xnet_eos
   include 'vector_eos.dek'
   Real(dp), Allocatable :: ye(:), ytot(:), abar(:), zbar(:), z2bar(:), zibar(:), sratio(:)
 
-  Interface eos_interface
+  Interface eos_update
     Module Procedure eos_interface_scalar
     Module Procedure eos_interface_vector
   End Interface
@@ -26,24 +27,27 @@ Module xnet_eos
     Module Procedure salpeter_ratio_vector
   End Interface
 
+  !XOMP threadprivate(ye,ytot,abar,zbar,z2bar,zibar,sratio)
+
 Contains
 
   Subroutine eos_initialize
     !-----------------------------------------------------------------------------------------------
     ! This routine updates the Equation of State for changes in temperature and density.
     !-----------------------------------------------------------------------------------------------
-    Use xnet_controls, Only: nzevolve
+    Use xnet_controls, Only: nzbatchmx
     Implicit None
 
     Call read_helm_table
 
-    Allocate (ye(nzevolve))
-    Allocate (ytot(nzevolve))
-    Allocate (abar(nzevolve))
-    Allocate (zbar(nzevolve))
-    Allocate (z2bar(nzevolve))
-    Allocate (zibar(nzevolve))
-    Allocate (sratio(nzevolve))
+    !XOMP parallel default(shared)
+    Allocate (ye(nzbatchmx))
+    Allocate (ytot(nzbatchmx))
+    Allocate (abar(nzbatchmx))
+    Allocate (zbar(nzbatchmx))
+    Allocate (z2bar(nzbatchmx))
+    Allocate (zibar(nzbatchmx))
+    Allocate (sratio(nzbatchmx))
     ye = 0.0
     ytot = 0.0
     abar = 0.0
@@ -51,6 +55,8 @@ Contains
     z2bar = 0.0
     zibar = 0.0
     sratio = 0.0
+
+    !XOMP end parallel
 
     Return
   End Subroutine eos_initialize
@@ -92,6 +98,7 @@ Contains
       detaedt9 = detat_row(1) * 1e9
     EndIf
 
+    Return
   End Subroutine eosx
 
   Subroutine eos_interface_scalar(t9,rho,y,ye,cv,etae,detaedt9,xext,aext,zext)
@@ -130,46 +137,46 @@ Contains
     !-----------------------------------------------------------------------------------------------
     Use nuclear_data, Only: ny
     Use xnet_abundances, Only: y_moment
-    Use xnet_controls, Only: idiag, lun_diag, zb_lo, zb_hi, lzactive
+    Use xnet_controls, Only: idiag, lun_diag, lzactive, nzbatchmx
     Use xnet_types, Only: dp
     Implicit None
 
     ! Input variables
-    Real(dp), Intent(in) :: t9(zb_lo:zb_hi), rho(zb_lo:zb_hi), y(ny,zb_lo:zb_hi)
-    Real(dp), Intent(in) :: xext(zb_lo:zb_hi), aext(zb_lo:zb_hi), zext(zb_lo:zb_hi)
+    Real(dp), Intent(in) :: t9(nzbatchmx), rho(nzbatchmx), y(ny,nzbatchmx)
+    Real(dp), Intent(in) :: xext(nzbatchmx), aext(nzbatchmx), zext(nzbatchmx)
 
     ! Ouput variables
-    Real(dp), Intent(out) :: ye(zb_lo:zb_hi), cv(zb_lo:zb_hi)
-    Real(dp), Intent(out) :: etae(zb_lo:zb_hi), detaedt9(zb_lo:zb_hi)
+    Real(dp), Intent(out) :: ye(nzbatchmx), cv(nzbatchmx)
+    Real(dp), Intent(out) :: etae(nzbatchmx), detaedt9(nzbatchmx)
 
     ! Optional variables
-    Logical, Optional, Target, Intent(in) :: mask_in(zb_lo:zb_hi)
+    Logical, Optional, Target, Intent(in) :: mask_in(nzbatchmx)
 
     ! Local variables
     Integer :: izb
     Logical, Pointer :: mask(:)
 
     If ( present(mask_in) ) Then
-      mask(zb_lo:) => mask_in
+      mask => mask_in
     Else
-      mask(zb_lo:) => lzactive(zb_lo:zb_hi)
+      mask => lzactive
     EndIf
     If ( .not. any(mask) ) Return
 
     ! Calculate Ye
-    Call y_moment(y,ye,ytot(zb_lo:zb_hi), &
-      & abar(zb_lo:zb_hi),zbar(zb_lo:zb_hi),z2bar(zb_lo:zb_hi),zibar(zb_lo:zb_hi), &
-      & xext(zb_lo:zb_hi),aext(zb_lo:zb_hi),zext(zb_lo:zb_hi),mask_in = mask_in)
+    Call y_moment(y,ye,ytot, &
+      & abar,zbar,z2bar,zibar, &
+      & xext,aext,zext,mask_in = mask_in)
 
     ! Call the eos
-    Do izb = zb_lo, zb_hi
+    Do izb = 1, nzbatchmx
       If ( mask(izb) ) Then
         Call eosx(t9(izb),rho(izb),ye(izb),abar(izb),zbar(izb),cv(izb),etae(izb),detaedt9(izb))
       EndIf
     EndDo
 
     If ( idiag >= 3 ) Then
-      Do izb = zb_lo, zb_hi
+      Do izb = 1, nzbatchmx
         If ( mask(izb) ) Then
           Write(lun_diag,"(a,6es23.15)") 'EOS',t9(izb),rho(izb),ye(izb),cv(izb),etae(izb),detaedt9(izb)
         EndIf
@@ -224,44 +231,44 @@ Contains
     !-----------------------------------------------------------------------------------------------
     Use nuclear_data, Only: ny
     Use xnet_abundances, Only: y_moment
-    Use xnet_controls, Only: idiag, lun_diag, zb_lo, zb_hi, lzactive
+    Use xnet_controls, Only: idiag, lun_diag, lzactive, nzbatchmx
     Use xnet_types, Only: dp
     Use xnet_util, Only: plasma
     Implicit None
 
     ! Input variables
-    Real(dp), Intent(in) :: t9(zb_lo:zb_hi), rho(zb_lo:zb_hi), y(ny,zb_lo:zb_hi)
-    Real(dp), Intent(in) :: etae(zb_lo:zb_hi), detaedt9(zb_lo:zb_hi)
-    Real(dp), Intent(in) :: xext(zb_lo:zb_hi), aext(zb_lo:zb_hi), zext(zb_lo:zb_hi)
+    Real(dp), Intent(in) :: t9(nzbatchmx), rho(nzbatchmx), y(ny,nzbatchmx)
+    Real(dp), Intent(in) :: etae(nzbatchmx), detaedt9(nzbatchmx)
+    Real(dp), Intent(in) :: xext(nzbatchmx), aext(nzbatchmx), zext(nzbatchmx)
 
     ! Output variables
-    Real(dp), Intent(out) :: ztilde(zb_lo:zb_hi), zinter(zb_lo:zb_hi)
-    Real(dp), Intent(out) :: lambda0(zb_lo:zb_hi), gammae(zb_lo:zb_hi)
-    Real(dp), Intent(out) :: dztildedt9(zb_lo:zb_hi)
+    Real(dp), Intent(out) :: ztilde(nzbatchmx), zinter(nzbatchmx)
+    Real(dp), Intent(out) :: lambda0(nzbatchmx), gammae(nzbatchmx)
+    Real(dp), Intent(out) :: dztildedt9(nzbatchmx)
 
     ! Optional variables
-    Logical, Optional, Target, Intent(in) :: mask_in(zb_lo:zb_hi)
+    Logical, Optional, Target, Intent(in) :: mask_in(nzbatchmx)
 
     ! Local variables
     Integer :: izb
     Logical, Pointer :: mask(:)
 
     If ( present(mask_in) ) Then
-      mask(zb_lo:) => mask_in
+      mask => mask_in
     Else
-      mask(zb_lo:) => lzactive(zb_lo:zb_hi)
+      mask => lzactive
     EndIf
     If ( .not. any(mask) ) Return
 
     ! Calculate Ye
-    Call y_moment(y,ye(zb_lo:zb_hi),ytot(zb_lo:zb_hi), &
-      & abar(zb_lo:zb_hi),zbar(zb_lo:zb_hi),z2bar(zb_lo:zb_hi),zibar(zb_lo:zb_hi), &
-      & xext(zb_lo:zb_hi),aext(zb_lo:zb_hi),zext(zb_lo:zb_hi),mask_in = mask_in)
+    Call y_moment(y,ye,ytot, &
+      & abar,zbar,z2bar,zibar, &
+      & xext,aext,zext,mask_in = mask_in)
 
     ! Calculate ratio f'/f for electrons (Salpeter, Eq. 24; DGC, Eq. 5)
-    Call salpeter_ratio(etae,sratio(zb_lo:zb_hi),dztildedt9,mask_in = mask_in)
+    Call salpeter_ratio(etae,sratio,dztildedt9,mask_in = mask_in)
 
-    Do izb = zb_lo, zb_hi
+    Do izb = 1, nzbatchmx
       If ( mask(izb) ) Then
         ztilde(izb) = sqrt(z2bar(izb) + sratio(izb)*zbar(izb)) ! DGC, Eq. 4
         dztildedt9(izb) = 0.5*zbar(izb)/ztilde(izb) * dztildedt9(izb)*detaedt9(izb)
@@ -272,7 +279,7 @@ Contains
       EndIf
     EndDo
     If ( idiag >= 3 ) Then
-      Do izb = zb_lo, zb_hi
+      Do izb = 1, nzbatchmx
         If ( mask(izb) ) Then
           Write(lun_diag,"(a14,9es23.15)") 'EOS Screen', &
             & t9(izb),rho(izb),ye(izb),z2bar(izb),zbar(izb),sratio(izb), &
@@ -334,31 +341,31 @@ Contains
     ! Calculation uses Fermi function relation d/dx f_(k+1) = (k+1) f_k and the rational function
     ! expansions of Fukushima (2015; AMC 259 708) for the F-D integrals of order 1/2, -1/2, and -3/2.
     !-----------------------------------------------------------------------------------------------
-    Use xnet_controls, Only: zb_lo, zb_hi, lzactive
+    Use xnet_controls, Only: lzactive, nzbatchmx
     Use xnet_types, Only: dp
     Implicit None
 
     ! Input variables
-    Real(dp), Intent(in) :: eta(zb_lo:zb_hi)
+    Real(dp), Intent(in) :: eta(nzbatchmx)
 
     ! Output variables
-    Real(dp), Intent(out) :: ratio(zb_lo:zb_hi), dratiodeta(zb_lo:zb_hi)
+    Real(dp), Intent(out) :: ratio(nzbatchmx), dratiodeta(nzbatchmx)
 
     ! Optional variables
-    Logical, Optional, Target, Intent(in) :: mask_in(zb_lo:zb_hi)
+    Logical, Optional, Target, Intent(in) :: mask_in(nzbatchmx)
 
     ! Local variables
     Integer :: izb
     Logical, Pointer :: mask(:)
 
     If ( present(mask_in) ) Then
-      mask(zb_lo:) => mask_in
+      mask => mask_in
     Else
-      mask(zb_lo:) => lzactive(zb_lo:zb_hi)
+      mask => lzactive
     EndIf
     If ( .not. any(mask) ) Return
 
-    Do izb = zb_lo, zb_hi
+    Do izb = 1, nzbatchmx
       If ( mask(izb) ) Then
         Call salpeter_ratio_scalar(eta(izb),ratio(izb),dratiodeta(izb))
       EndIf
@@ -366,5 +373,23 @@ Contains
 
     Return
   End Subroutine salpeter_ratio_vector
+
+  Subroutine eos_finalize
+    !-----------------------------------------------------------------------------------------------
+    ! Release composition work arrays.
+    !-----------------------------------------------------------------------------------------------
+    Implicit None
+    !XOMP parallel default(shared)
+    If ( Allocated(ye) ) Deallocate (ye)
+    If ( Allocated(ytot) ) Deallocate (ytot)
+    If ( Allocated(abar) ) Deallocate (abar)
+    If ( Allocated(zbar) ) Deallocate (zbar)
+    If ( Allocated(z2bar) ) Deallocate (z2bar)
+    If ( Allocated(zibar) ) Deallocate (zibar)
+    If ( Allocated(sratio) ) Deallocate (sratio)
+    !XOMP end parallel
+
+    Return
+  End Subroutine eos_finalize
 
 End Module xnet_eos

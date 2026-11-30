@@ -1,8 +1,10 @@
 !***************************************************************************************************
-! xnet_match.f90 10/18/17
+! xnet_match.F90 10/18/17
 ! This file containes the data structures and input routines for matching reactions which involve
 ! the same nuclei (forward and reverse reactions as well as reactions with multiple components).
 !***************************************************************************************************
+
+#include "xnet_macros.fh"
 
 Module xnet_match
   !-------------------------------------------------------------------------------------------------
@@ -19,31 +21,39 @@ Module xnet_match
 
 Contains
 
-  Subroutine read_match_data(data_dir)
+  Subroutine match_initialize(data_dir)
     !-----------------------------------------------------------------------------------------------
     ! This routine reads in the reaction matching data and allocates the necessary arrays.
     !-----------------------------------------------------------------------------------------------
     Use reaction_data, Only: nreac
-    Use xnet_controls, Only: idiag, lun_diag, lun_stdout
+    Use xnet_controls, Only: idiag, lun_diag
     Use xnet_parallel, Only: parallel_bcast, parallel_IOProcessor
+    Use xnet_util, Only: xnet_terminate
     Implicit None
 
     ! Input variables
     Character(*), Intent(in) :: data_dir
 
     ! Local variables
-    Integer :: i, lun_match, nr(4)
+    Character(128) :: diagnostic
+    Integer :: i, ierr, lun_match, mflx_file, nr(4)
 
     ! Open and read the matching data arrays
     If ( parallel_IOProcessor() ) Then
       Open(newunit=lun_match, file=trim(data_dir)//"/match_data", form="unformatted", status="old", &
-        & action='read')
-      Read(lun_match) mflx, nr
+        & action='read', iostat=ierr)
+      If ( ierr /= 0 ) Call xnet_terminate('Failed to open match_data file',ierr)
+      Read(lun_match,iostat=ierr) mflx_file, nr
+      If ( ierr /= 0 ) Call xnet_terminate('Error reading match_data file',ierr)
 
       ! Make sure match_data agrees with reaction_data
       Do i = 1, 4
-        If ( nr(i) /= nreac(i) ) Write(lun_stdout,*) 'NR mismatch',i,nr(i),nreac(i)
+        If ( nr(i) /= nreac(i) ) Then
+          Write(diagnostic,'(a,i0)') 'match_data reaction count does not match nets4 for group=',i
+          Call xnet_terminate(trim(diagnostic))
+        EndIf
       EndDo
+      mflx = mflx_file
     EndIf
     Call parallel_bcast(mflx)
 
@@ -63,11 +73,25 @@ Contains
     Call parallel_bcast(iwflx)
     Call parallel_bcast(descx)
 
-    !$omp parallel default(shared)
+    !XOMP parallel default(shared)
     If ( idiag >= 0 ) Write(lun_diag,*) 'Match',mflx
-    !$omp end parallel
+    !XOMP end parallel
 
     Return
-  End Subroutine read_match_data
+  End Subroutine match_initialize
+
+  Subroutine match_finalize
+    ! Release XNet-owned CPU allocations.
+    Implicit None
+    If ( Allocated(nflx) ) Deallocate (nflx)
+    If ( Allocated(iwflx) ) Deallocate (iwflx)
+    If ( Allocated(ifl1) ) Deallocate (ifl1)
+    If ( Allocated(ifl2) ) Deallocate (ifl2)
+    If ( Allocated(ifl3) ) Deallocate (ifl3)
+    If ( Allocated(ifl4) ) Deallocate (ifl4)
+    If ( Allocated(qflx) ) Deallocate (qflx)
+    If ( Allocated(descx) ) Deallocate (descx)
+    Return
+  End Subroutine match_finalize
 
 End Module xnet_match

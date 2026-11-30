@@ -1,5 +1,5 @@
 !***************************************************************************************************
-! xnet_integrate_bdf.f90 10/18/17
+! xnet_integrate_bdf.F90 10/18/17
 ! Backward differentiation formula ("Gear" methods; BDF) solver
 !
 ! The routines in this file perform the BDF time integration for the thermonuclear reaction network.
@@ -29,8 +29,7 @@
 
 Module xnet_integrate_bdf
   Use nuclear_data, Only: ny
-  Use xnet_controls, Only: idiag, iheat, iscrn, nzevolve, szbatch, zb_lo, zb_hi, lzactive, tid, &
-    & lun_diag, lun_stdout
+  Use xnet_controls, Only: idiag, iheat, iscrn, szbatch, lzactive, gpu_queue, nzbatchmx, lun_diag, lun_stdout
   Use xnet_types, Only: dp
   Implicit None
   Private
@@ -144,18 +143,25 @@ Module xnet_integrate_bdf
   Integer, Parameter :: BDF_STATUS_SUCCESS =  0
   Integer, Parameter :: BDF_STATUS_FAIL    =  1
 
-  Public :: solve_bdf, bdf_init
+  Public :: solve_bdf, bdf_initialize, bdf_finalize
 
   Private :: bdf_reset, bdf_adjust, bdf_update, bdf_predict, bdf_step, bdf_check
   Private :: bdf_correct, bdf_eta, bdf_stab
   Private :: bdf_stab_detect, bdf_adjust_order, bdf_rescale, bdf_restore, pascal_build, normw
+
+  !XOMP threadprivate(bdf_active,retry_ts,ierr_nr,ierr_ts,nit_nrslv,nit_nr,nit_ts,nerr_ts,ncf_ts,q,deltaq,q_age)
+  !XOMP threadprivate(j_age,p_age,nscon,sddat,z,z0,zt0,hvec,lvec,dt_scale,etaq,eta,eta_next,gam,gamhat,gamratio)
+  !XOMP threadprivate(ewt,acor,acorp,acnrm,crate,tq,tq2save,ydot0,t9dot0,restore,rescale,rebuild,refactor,iterate)
+  !XOMP threadprivate(converged,eval_rates,diag,mult,yrhs,dy,t9rhs,dt9,dvec,del,delp,dcon,errorq,acorhat,detect)
+  !XOMP threadprivate(ldflag)
 
 Contains
 
   Subroutine solve_bdf(kstep,ierr)
     !-----------------------------------------------------------------------------------------------
     !-----------------------------------------------------------------------------------------------
-    Use xnet_abundances, Only: y, yo, yt, ydot
+    Use nuclear_data, Only: aa, zz
+    Use xnet_abundances, Only: y, yo, yt, ydot, xext, aext, zext
     Use xnet_conditions, Only: t, to, tt, tdel, tdel_next, t9, t9o, t9t, t9dot, rho, rhoo, rhot, &
       yeo, ye, yet, nt, nto, ntt
     Use xnet_controls, Only: kitmx, kmon, ktot
@@ -166,25 +172,26 @@ Contains
     Integer, Intent(in) :: kstep
 
     ! Input/Output variables
-    Integer, Intent(inout) :: ierr(zb_lo:zb_hi) ! On input,  = BDF_STATUS_SUCCESS indicates active zone
+    Integer, Intent(inout) :: ierr(nzbatchmx) ! On input,  = BDF_STATUS_SUCCESS indicates active zone
                                                 ! On output, = BDF_STATUS_FAIL    if zone fails to converge
 
     ! Local variables
     Integer :: kts, k, izb, izone
+    Real(dp) :: atot, ztot
 
     start_timer = xnet_wtime()
     timer_tstep = timer_tstep - start_timer
 
-    !XDIR XENTER_DATA ASYNC(tid) &
+    !XDIR XENTER_DATA XASYNC(gpu_queue) &
     !XDIR XCOPYIN(ierr)
 
     ! Initial setup and allocations
     If ( kstep == 1 ) Call bdf_reset
 
-    !XDIR XLOOP_OUTER(1) XASYNC(tid) &
+    !XDIR XLOOP_OUTER(1) XASYNC(gpu_queue) &
     !XDIR XPRESENT(ydot,ydot0,t9dot,t9dot0,eta_next) &
     !XDIR XPRESENT(ierr,ierr_nr,ierr_ts,nit_ts,nerr_ts,ncf_ts)
-    Do izb = zb_lo, zb_hi
+    Do izb = 1, nzbatchmx
 
       ! Copy status flag to local copy
       ierr_ts(izb) = ierr(izb)
@@ -211,17 +218,17 @@ Contains
       nerr_ts(izb) = 0
       ncf_ts(izb) = 0
     EndDo
-    !XDIR XUPDATE XWAIT(tid) &
+    !XDIR XUPDATE XWAIT(gpu_queue) &
     !XDIR XHOST(ierr_nr)
 
     ! Make adjustments to account for any change in stepsize or order from previous step
     If ( kstep /= 1 ) Call bdf_adjust(kstep)
 
     Do kts = 1, max_it_ts
-      Do izb = zb_lo, zb_hi
+      Do izb = 1, nzbatchmx
         bdf_active(izb) = ( ierr_nr(izb) == BDF_STATUS_FAIL )
       EndDo
-      !XDIR XUPDATE XASYNC(tid) &
+      !XDIR XUPDATE XASYNC(gpu_queue) &
       !XDIR XDEVICE(bdf_active)
 
       Call bdf_update(kstep)
@@ -231,7 +238,7 @@ Contains
       ! Check for errors and prepare for next attempt if necessary
       Call bdf_check(kstep)
 
-      If ( .not. any( ierr_nr(zb_lo:zb_hi) == BDF_STATUS_FAIL ) ) Exit
+      If ( .not. any( ierr_nr == BDF_STATUS_FAIL ) ) Exit
 
     EndDo
 
@@ -239,22 +246,29 @@ Contains
     Call bdf_eta(kstep)
     If ( check_stability ) Call bdf_stab(kstep)
 
-    !XDIR XLOOP_OUTER(1) XASYNC(tid) &
+    !XDIR XLOOP_OUTER(1) XASYNC(gpu_queue) &
     !XDIR XPRESENT(ierr,ierr_nr,ierr_ts,nit_ts,nit_nrslv,eta,z) &
     !XDIR XPRESENT(kmon,ktot,tdel,tdel_next,nt,nto,ntt,t,to,tt) &
-    !XDIR XPRESENT(t9,t9o,t9t,rho,rhoo,rhot,ye,yeo,yet,y,yo,yt)
-    Do izb = zb_lo, zb_hi
+    !XDIR XPRESENT(t9,t9o,t9t,rho,rhoo,rhot,ye,yeo,yet,y,yo,yt) &
+    !XDIR XPRESENT(aa,zz,xext,aext,zext) &
+    !XDIR XPRIVATE(atot,ztot)
+    Do izb = 1, nzbatchmx
 
       ! Set the factor for the next timestep
       tdel_next(izb) = eta(izb) * tdel(izb)
 
       If ( ierr_nr(izb) == BDF_STATUS_SUCCESS ) Then
         ierr_ts(izb) = BDF_STATUS_SUCCESS
-        !XDIR XLOOP_INNER(1)
+        atot = 0.0_dp
+        ztot = 0.0_dp
+        !XDIR XLOOP_INNER(1) &
+        !XDIR XREDUCTION(+,atot,ztot)
         Do k = 1, ny
           yt(k,izb) = z(k,0,izb)
           yo(k,izb) = y(k,izb)
           y(k,izb) = yt(k,izb)
+          atot = atot + aa(k)*y(k,izb)
+          ztot = ztot + zz(k)*y(k,izb)
         EndDo
         If ( iheat > 0 ) t9t(izb) = z(neq,0,izb)
         nto(izb) = nt(izb)
@@ -266,7 +280,9 @@ Contains
         rhoo(izb) = rho(izb)
         rho(izb) = rhot(izb)
         yeo(izb) = ye(izb)
-        ye(izb) = yet(izb)
+        ! The last EOS evaluation precedes the final Newton correction. Report Ye from
+        ! the accepted composition, using the same normalization as the EOS moments.
+        ye(izb) = (ztot + xext(izb)/aext(izb)*zext(izb))/(atot + xext(izb))
       ElseIf ( ierr_nr(izb) == BDF_STATUS_FAIL .or. ierr_ts(izb) == BDF_STATUS_FAIL ) Then
         ierr_ts(izb) = BDF_STATUS_FAIL
       EndIf
@@ -282,17 +298,17 @@ Contains
 
     ! Log TS success/failure
     If ( idiag >= 0 ) Then
-      !XDIR XUPDATE XWAIT(tid) &
+      !XDIR XUPDATE XWAIT(gpu_queue) &
       !XDIR XHOST(ierr_nr,ierr_ts)
-      Do izb = zb_lo, zb_hi
-        izone = izb + szbatch - zb_lo
+      Do izb = 1, nzbatchmx
+        izone = szbatch + izb - 1
         If ( ierr_nr(izb) == BDF_STATUS_SUCCESS .and. idiag >= 2 ) Then
-          !XDIR XUPDATE XWAIT(tid) &
+          !XDIR XUPDATE XWAIT(gpu_queue) &
           !XDIR XHOST(nit_ts(izb),nit_nr(izb))
           Write(lun_diag,"(a,2i5,2i3)") &
             'BDF TS Success',kstep,izone,nit_ts(izb),nit_nr(izb)
         ElseIf ( ierr_nr(izb) == BDF_STATUS_FAIL .or. ierr_ts(izb) == BDF_STATUS_FAIL ) Then
-          !XDIR XUPDATE XWAIT(tid) &
+          !XDIR XUPDATE XWAIT(gpu_queue) &
           !XDIR XHOST(t(izb),tdel(izb),t9t(izb),rhot(izb),nit_ts(izb),nit_nr(izb))
           Write(lun_diag,"(a,2i5,4es12.4,2i3)") &
             'BDF TS Fail',kstep,izone,t(izb),tdel(izb),t9t(izb),rhot(izb),nit_nr(izb),nit_ts(izb)
@@ -300,7 +316,7 @@ Contains
       EndDo
     EndIf
 
-    !XDIR XEXIT_DATA ASYNC(tid) &
+    !XDIR XEXIT_DATA XASYNC(gpu_queue) &
     !XDIR XCOPYOUT(ierr)
 
     stop_timer = xnet_wtime()
@@ -309,7 +325,7 @@ Contains
     Return
   End Subroutine solve_bdf
 
-  Subroutine bdf_init
+  Subroutine bdf_initialize
     !-----------------------------------------------------------------------------------------------
     ! This routine initializes the BDF data structures and prepares for the first integration step.
     !-----------------------------------------------------------------------------------------------
@@ -346,18 +362,23 @@ Contains
       atol(neq) = 1.0e-99_dp
     EndIf
 
-    If ( .not. allocated(bdf_active) ) Allocate (bdf_active(nzevolve))
-    If ( .not. allocated(retry_ts) ) Allocate (retry_ts(nzevolve))
+    !XDIR XENTER_DATA XASYNC(gpu_queue) &
+    !XDIR XCOPYIN(A_pascal,Ainv_pascal,rtol,atol)
+    !XDIR XWAIT(gpu_queue)
+
+    !XOMP parallel default(shared)
+    If ( .not. allocated(bdf_active) ) Allocate (bdf_active(nzbatchmx))
+    If ( .not. allocated(retry_ts) ) Allocate (retry_ts(nzbatchmx))
     bdf_active = .false.
     retry_ts = .false.
 
-    If ( .not. allocated(nit_nrslv) ) Allocate (nit_nrslv(nzevolve))
-    If ( .not. allocated(nit_nr) ) Allocate (nit_nr(nzevolve))
-    If ( .not. allocated(nit_ts) ) Allocate (nit_ts(nzevolve))
-    If ( .not. allocated(ierr_nr) ) Allocate (ierr_nr(nzevolve))
-    If ( .not. allocated(ierr_ts) ) Allocate (ierr_ts(nzevolve))
-    If ( .not. allocated(nerr_ts) ) Allocate (nerr_ts(nzevolve))
-    If ( .not. allocated(ncf_ts) ) Allocate (ncf_ts(nzevolve))
+    If ( .not. allocated(nit_nrslv) ) Allocate (nit_nrslv(nzbatchmx))
+    If ( .not. allocated(nit_nr) ) Allocate (nit_nr(nzbatchmx))
+    If ( .not. allocated(nit_ts) ) Allocate (nit_ts(nzbatchmx))
+    If ( .not. allocated(ierr_nr) ) Allocate (ierr_nr(nzbatchmx))
+    If ( .not. allocated(ierr_ts) ) Allocate (ierr_ts(nzbatchmx))
+    If ( .not. allocated(nerr_ts) ) Allocate (nerr_ts(nzbatchmx))
+    If ( .not. allocated(ncf_ts) ) Allocate (ncf_ts(nzbatchmx))
     nit_nrslv = 0
     nit_nr = 0
     nit_ts = 0
@@ -366,12 +387,12 @@ Contains
     nerr_ts = 0
     ncf_ts = 0
 
-    If ( .not. allocated(q) ) Allocate (q(nzevolve))
-    If ( .not. allocated(deltaq) ) Allocate (deltaq(nzevolve))
-    If ( .not. allocated(j_age) ) Allocate (j_age(nzevolve))
-    If ( .not. allocated(p_age) ) Allocate (p_age(nzevolve))
-    If ( .not. allocated(q_age) ) Allocate (q_age(nzevolve))
-    If ( .not. allocated(nscon) ) Allocate (nscon(nzevolve))
+    If ( .not. allocated(q) ) Allocate (q(nzbatchmx))
+    If ( .not. allocated(deltaq) ) Allocate (deltaq(nzbatchmx))
+    If ( .not. allocated(j_age) ) Allocate (j_age(nzbatchmx))
+    If ( .not. allocated(p_age) ) Allocate (p_age(nzbatchmx))
+    If ( .not. allocated(q_age) ) Allocate (q_age(nzbatchmx))
+    If ( .not. allocated(nscon) ) Allocate (nscon(nzbatchmx))
     q = 1
     deltaq = 0
     j_age = max_j_age + 1 ! This forces a rebuild/refactor on first step
@@ -379,25 +400,25 @@ Contains
     q_age = 0
     nscon = 0
 
-    If ( .not. allocated(sddat) ) Allocate (sddat(5,3,nzevolve))
+    If ( .not. allocated(sddat) ) Allocate (sddat(5,3,nzbatchmx))
     sddat = 0.0_dp
 
-    If ( .not. allocated(z)) Allocate (z(neq,0:max_order,nzevolve))
-    If ( .not. allocated(z0)) Allocate (z0(neq,0:max_order,nzevolve))
-    If ( .not. allocated(zt0) ) Allocate (zt0(neq,0:max_order,nzevolve))
+    If ( .not. allocated(z)) Allocate (z(neq,0:max_order,nzbatchmx))
+    If ( .not. allocated(z0)) Allocate (z0(neq,0:max_order,nzbatchmx))
+    If ( .not. allocated(zt0) ) Allocate (zt0(neq,0:max_order,nzbatchmx))
     z = 0.0_dp
     z0 = 0.0_dp
     zt0 = 0.0_dp
 
-    If ( .not. allocated(hvec) ) Allocate (hvec(0:max_order,nzevolve))
-    If ( .not. allocated(lvec) ) Allocate (lvec(0:max_order,nzevolve))
-    If ( .not. allocated(dt_scale) ) Allocate (dt_scale(nzevolve))
-    If ( .not. allocated(etaq) ) Allocate (etaq(-1:1,nzevolve))
-    If ( .not. allocated(eta) ) Allocate (eta(nzevolve))
-    If ( .not. allocated(eta_next) ) Allocate (eta_next(nzevolve))
-    If ( .not. allocated(gam) ) Allocate (gam(nzevolve))
-    If ( .not. allocated(gamhat) ) Allocate (gamhat(nzevolve))
-    If ( .not. allocated(gamratio) ) Allocate (gamratio(nzevolve))
+    If ( .not. allocated(hvec) ) Allocate (hvec(0:max_order,nzbatchmx))
+    If ( .not. allocated(lvec) ) Allocate (lvec(0:max_order,nzbatchmx))
+    If ( .not. allocated(dt_scale) ) Allocate (dt_scale(nzbatchmx))
+    If ( .not. allocated(etaq) ) Allocate (etaq(-1:1,nzbatchmx))
+    If ( .not. allocated(eta) ) Allocate (eta(nzbatchmx))
+    If ( .not. allocated(eta_next) ) Allocate (eta_next(nzbatchmx))
+    If ( .not. allocated(gam) ) Allocate (gam(nzbatchmx))
+    If ( .not. allocated(gamhat) ) Allocate (gamhat(nzbatchmx))
+    If ( .not. allocated(gamratio) ) Allocate (gamratio(nzbatchmx))
     hvec = 0.0_dp
     lvec = 0.0_dp
     dt_scale = 0.0_dp
@@ -408,13 +429,13 @@ Contains
     gamhat = 0.0_dp
     gamratio = 0.0_dp
 
-    If ( .not. allocated(ewt) ) Allocate (ewt(neq,nzevolve))
-    If ( .not. allocated(acor) ) Allocate (acor(neq,nzevolve))
-    If ( .not. allocated(acorp) ) Allocate (acorp(neq,nzevolve))
-    If ( .not. allocated(acnrm) ) Allocate (acnrm(nzevolve))
-    If ( .not. allocated(crate) ) Allocate (crate(nzevolve))
-    If ( .not. allocated(tq) ) Allocate (tq(-1:2,nzevolve))
-    If ( .not. allocated(tq2save) ) Allocate (tq2save(nzevolve))
+    If ( .not. allocated(ewt) ) Allocate (ewt(neq,nzbatchmx))
+    If ( .not. allocated(acor) ) Allocate (acor(neq,nzbatchmx))
+    If ( .not. allocated(acorp) ) Allocate (acorp(neq,nzbatchmx))
+    If ( .not. allocated(acnrm) ) Allocate (acnrm(nzbatchmx))
+    If ( .not. allocated(crate) ) Allocate (crate(nzbatchmx))
+    If ( .not. allocated(tq) ) Allocate (tq(-1:2,nzbatchmx))
+    If ( .not. allocated(tq2save) ) Allocate (tq2save(nzbatchmx))
     ewt = 0.0_dp
     acor = 0.0_dp
     acorp = 0.0_dp
@@ -423,18 +444,18 @@ Contains
     tq = 0.0_dp
     tq2save = 0.0_dp
 
-    If ( .not. allocated(ydot0) ) Allocate (ydot0(ny,nzevolve))
-    If ( .not. allocated(t9dot0) ) Allocate (t9dot0(nzevolve))
+    If ( .not. allocated(ydot0) ) Allocate (ydot0(ny,nzbatchmx))
+    If ( .not. allocated(t9dot0) ) Allocate (t9dot0(nzbatchmx))
     ydot0 = 0.0_dp
     t9dot0 = 0.0_dp
 
-    If ( .not. allocated(restore) ) Allocate (restore(nzevolve))
-    If ( .not. allocated(rescale) ) Allocate (rescale(nzevolve))
-    If ( .not. allocated(rebuild) ) Allocate (rebuild(nzevolve))
-    If ( .not. allocated(refactor) ) Allocate (refactor(nzevolve))
-    If ( .not. allocated(iterate) ) Allocate (iterate(nzevolve))
-    If ( .not. allocated(converged) ) Allocate (converged(nzevolve))
-    If ( .not. allocated(eval_rates) ) Allocate (eval_rates(nzevolve))
+    If ( .not. allocated(restore) ) Allocate (restore(nzbatchmx))
+    If ( .not. allocated(rescale) ) Allocate (rescale(nzbatchmx))
+    If ( .not. allocated(rebuild) ) Allocate (rebuild(nzbatchmx))
+    If ( .not. allocated(refactor) ) Allocate (refactor(nzbatchmx))
+    If ( .not. allocated(iterate) ) Allocate (iterate(nzbatchmx))
+    If ( .not. allocated(converged) ) Allocate (converged(nzbatchmx))
+    If ( .not. allocated(eval_rates) ) Allocate (eval_rates(nzbatchmx))
     restore = .false.
     rescale = .false.
     rebuild = .false.
@@ -443,16 +464,16 @@ Contains
     converged = .false.
     eval_rates = .false.
 
-    If ( .not. allocated(diag) ) Allocate (diag(nzevolve))
-    If ( .not. allocated(mult) ) Allocate (mult(nzevolve))
-    If ( .not. allocated(yrhs) ) Allocate (yrhs(ny,nzevolve))
-    If ( .not. allocated(dy) ) Allocate (dy(ny,nzevolve))
-    If ( .not. allocated(t9rhs) ) Allocate (t9rhs(nzevolve))
-    If ( .not. allocated(dt9) ) Allocate (dt9(nzevolve))
-    If ( .not. allocated(dvec) ) Allocate (dvec(neq,nzevolve))
-    If ( .not. allocated(del) ) Allocate (del(nzevolve))
-    If ( .not. allocated(delp) ) Allocate (delp(nzevolve))
-    If ( .not. allocated(dcon) ) Allocate (dcon(nzevolve))
+    If ( .not. allocated(diag) ) Allocate (diag(nzbatchmx))
+    If ( .not. allocated(mult) ) Allocate (mult(nzbatchmx))
+    If ( .not. allocated(yrhs) ) Allocate (yrhs(ny,nzbatchmx))
+    If ( .not. allocated(dy) ) Allocate (dy(ny,nzbatchmx))
+    If ( .not. allocated(t9rhs) ) Allocate (t9rhs(nzbatchmx))
+    If ( .not. allocated(dt9) ) Allocate (dt9(nzbatchmx))
+    If ( .not. allocated(dvec) ) Allocate (dvec(neq,nzbatchmx))
+    If ( .not. allocated(del) ) Allocate (del(nzbatchmx))
+    If ( .not. allocated(delp) ) Allocate (delp(nzbatchmx))
+    If ( .not. allocated(dcon) ) Allocate (dcon(nzbatchmx))
     diag = 0.0_dp
     mult = 0.0_dp
     yrhs = 0.0_dp
@@ -464,18 +485,18 @@ Contains
     delp = 0.0_dp
     dcon = 0.0_dp
 
-    If ( .not. allocated(errorq) ) Allocate (errorq(-1:1,nzevolve))
-    If ( .not. allocated(acorhat) ) Allocate (acorhat(neq,nzevolve))
+    If ( .not. allocated(errorq) ) Allocate (errorq(-1:1,nzbatchmx))
+    If ( .not. allocated(acorhat) ) Allocate (acorhat(neq,nzbatchmx))
     errorq = 0.0_dp
     acorhat = 0.0_dp
 
-    If ( .not. allocated(detect) ) Allocate (detect(nzevolve))
-    If ( .not. allocated(ldflag) ) Allocate (ldflag(nzevolve))
+    If ( .not. allocated(detect) ) Allocate (detect(nzbatchmx))
+    If ( .not. allocated(ldflag) ) Allocate (ldflag(nzbatchmx))
     detect = .false.
     ldflag = 0
 
-    !XDIR XENTER_DATA XASYNC(tid) &
-    !XDIR XCOPYIN(A_pascal,Ainv_pascal,rtol,atol,bdf_active,retry_ts) &
+    !XDIR XENTER_DATA XASYNC(gpu_queue) &
+    !XDIR XCOPYIN(bdf_active,retry_ts) &
     !XDIR XCOPYIN(nit_nrslv,nit_nr,nit_ts,ierr_nr,ierr_ts,nerr_ts,ncf_ts) &
     !XDIR XCOPYIN(q,deltaq,j_age,p_age,q_age,nscon,sddat,z,z0,zt0) &
     !XDIR XCOPYIN(hvec,lvec,dt_scale,etaq,eta,eta_next,gam,gamhat,gamratio) &
@@ -484,8 +505,104 @@ Contains
     !XDIR XCOPYIN(diag,mult,yrhs,dy,t9rhs,dt9,dvec,del,delp,dcon) &
     !XDIR XCOPYIN(errorq,acorhat,detect,ldflag)
 
+    !XOMP end parallel
+
     Return
-  End Subroutine bdf_init
+  End Subroutine bdf_initialize
+
+  Subroutine bdf_finalize
+    !-----------------------------------------------------------------------------------------------
+    ! This routine releases the device mappings and CPU workspace allocated by bdf_initialize.
+    !-----------------------------------------------------------------------------------------------
+    Use xnet_controls, Only: gpu_queue
+    Implicit None
+
+    !XOMP parallel default(shared)
+    If ( allocated(bdf_active) ) Then
+      !XDIR XEXIT_DATA XASYNC(gpu_queue) &
+      !XDIR XDELETE(bdf_active,retry_ts) &
+      !XDIR XDELETE(nit_nrslv,nit_nr,nit_ts,ierr_nr,ierr_ts,nerr_ts,ncf_ts) &
+      !XDIR XDELETE(q,deltaq,j_age,p_age,q_age,nscon,sddat,z,z0,zt0) &
+      !XDIR XDELETE(hvec,lvec,dt_scale,etaq,eta,eta_next,gam,gamhat,gamratio) &
+      !XDIR XDELETE(ewt,acor,acorp,acnrm,crate,tq,tq2save,ydot0,t9dot0) &
+      !XDIR XDELETE(restore,rescale,rebuild,refactor,iterate,converged,eval_rates) &
+      !XDIR XDELETE(diag,mult,yrhs,dy,t9rhs,dt9,dvec,del,delp,dcon) &
+      !XDIR XDELETE(errorq,acorhat,detect,ldflag)
+      !XDIR XWAIT(gpu_queue)
+    EndIf
+    If ( allocated(bdf_active) ) Deallocate (bdf_active)
+    If ( allocated(retry_ts) ) Deallocate (retry_ts)
+    If ( allocated(nit_nrslv) ) Deallocate (nit_nrslv)
+    If ( allocated(nit_nr) ) Deallocate (nit_nr)
+    If ( allocated(nit_ts) ) Deallocate (nit_ts)
+    If ( allocated(ierr_nr) ) Deallocate (ierr_nr)
+    If ( allocated(ierr_ts) ) Deallocate (ierr_ts)
+    If ( allocated(nerr_ts) ) Deallocate (nerr_ts)
+    If ( allocated(ncf_ts) ) Deallocate (ncf_ts)
+    If ( allocated(q) ) Deallocate (q)
+    If ( allocated(deltaq) ) Deallocate (deltaq)
+    If ( allocated(j_age) ) Deallocate (j_age)
+    If ( allocated(p_age) ) Deallocate (p_age)
+    If ( allocated(q_age) ) Deallocate (q_age)
+    If ( allocated(nscon) ) Deallocate (nscon)
+    If ( allocated(sddat) ) Deallocate (sddat)
+    If ( allocated(z) ) Deallocate (z)
+    If ( allocated(z0) ) Deallocate (z0)
+    If ( allocated(zt0) ) Deallocate (zt0)
+    If ( allocated(hvec) ) Deallocate (hvec)
+    If ( allocated(lvec) ) Deallocate (lvec)
+    If ( allocated(dt_scale) ) Deallocate (dt_scale)
+    If ( allocated(etaq) ) Deallocate (etaq)
+    If ( allocated(eta) ) Deallocate (eta)
+    If ( allocated(eta_next) ) Deallocate (eta_next)
+    If ( allocated(gam) ) Deallocate (gam)
+    If ( allocated(gamhat) ) Deallocate (gamhat)
+    If ( allocated(gamratio) ) Deallocate (gamratio)
+    If ( allocated(ewt) ) Deallocate (ewt)
+    If ( allocated(acor) ) Deallocate (acor)
+    If ( allocated(acorp) ) Deallocate (acorp)
+    If ( allocated(acnrm) ) Deallocate (acnrm)
+    If ( allocated(crate) ) Deallocate (crate)
+    If ( allocated(tq) ) Deallocate (tq)
+    If ( allocated(tq2save) ) Deallocate (tq2save)
+    If ( allocated(ydot0) ) Deallocate (ydot0)
+    If ( allocated(t9dot0) ) Deallocate (t9dot0)
+    If ( allocated(restore) ) Deallocate (restore)
+    If ( allocated(rescale) ) Deallocate (rescale)
+    If ( allocated(rebuild) ) Deallocate (rebuild)
+    If ( allocated(refactor) ) Deallocate (refactor)
+    If ( allocated(iterate) ) Deallocate (iterate)
+    If ( allocated(converged) ) Deallocate (converged)
+    If ( allocated(eval_rates) ) Deallocate (eval_rates)
+    If ( allocated(diag) ) Deallocate (diag)
+    If ( allocated(mult) ) Deallocate (mult)
+    If ( allocated(yrhs) ) Deallocate (yrhs)
+    If ( allocated(dy) ) Deallocate (dy)
+    If ( allocated(t9rhs) ) Deallocate (t9rhs)
+    If ( allocated(dt9) ) Deallocate (dt9)
+    If ( allocated(dvec) ) Deallocate (dvec)
+    If ( allocated(del) ) Deallocate (del)
+    If ( allocated(delp) ) Deallocate (delp)
+    If ( allocated(dcon) ) Deallocate (dcon)
+    If ( allocated(errorq) ) Deallocate (errorq)
+    If ( allocated(acorhat) ) Deallocate (acorhat)
+    If ( allocated(detect) ) Deallocate (detect)
+    If ( allocated(ldflag) ) Deallocate (ldflag)
+
+    !XOMP end parallel
+
+    If ( allocated(A_pascal) ) Then
+      !XDIR XEXIT_DATA XASYNC(gpu_queue) &
+      !XDIR XDELETE(A_pascal,Ainv_pascal,rtol,atol)
+      !XDIR XWAIT(gpu_queue)
+    EndIf
+    If ( allocated(A_pascal) ) Deallocate (A_pascal)
+    If ( allocated(Ainv_pascal) ) Deallocate (Ainv_pascal)
+    If ( allocated(rtol) ) Deallocate (rtol)
+    If ( allocated(atol) ) Deallocate (atol)
+
+    Return
+  End Subroutine bdf_finalize
 
   Subroutine bdf_reset
     !-----------------------------------------------------------------------------------------------
@@ -498,14 +615,14 @@ Contains
     ! Local variables
     Integer :: i, j, k, izb
 
-    !XDIR XLOOP_OUTER(1) XASYNC(tid) &
+    !XDIR XLOOP_OUTER(1) XASYNC(gpu_queue) &
     !XDIR XPRESENT(yt,ydot,t9t,t9dot,tdel) &
     !XDIR XPRESENT(bdf_active,retry_ts) &
     !XDIR XPRESENT(nit_nrslv,nit_nr,nit_ts,ierr_nr,ierr_ts,nerr_ts,ncf_ts) &
     !XDIR XPRESENT(q,deltaq,j_age,p_age,q_age,nscon,sddat,z,z0,zt0) &
     !XDIR XPRESENT(hvec,lvec,dt_scale,etaq,eta,eta_next,gam,gamhat,gamratio) &
     !XDIR XPRESENT(ewt,acor,acorp,acnrm,crate,tq,tq2save,ydot0,t9dot0)
-    Do izb = zb_lo, zb_hi
+    Do izb = 1, nzbatchmx
       bdf_active(izb) = .false.
       retry_ts(izb) = .false.
 
@@ -607,9 +724,9 @@ Contains
     Integer :: i, j, izb
 
     ! See if stepsize has changed from last step
-    !XDIR XLOOP_OUTER(1) XASYNC(tid) &
+    !XDIR XLOOP_OUTER(1) XASYNC(gpu_queue) &
     !XDIR XPRESENT(rescale,ierr_ts,tdel,tdel_old,eta)
-    Do izb = zb_lo, zb_hi
+    Do izb = 1, nzbatchmx
       rescale(izb) = .false.
       If ( ierr_ts(izb) == BDF_STATUS_SUCCESS ) Then
         If ( abs(tdel(izb)/tdel_old(izb) - 1.0_dp) > epsilon(0.0_dp) ) Then
@@ -644,10 +761,10 @@ Contains
     ! Local variables
     Integer :: i, j, k, izb, izone
 
-    !XDIR XLOOP_OUTER(1) XASYNC(tid) &
+    !XDIR XLOOP_OUTER(1) XASYNC(gpu_queue) &
     !XDIR XPRESENT(bdf_active) &
     !XDIR XPRESENT(z,z0,zt0,q,A_pascal)
-    Do izb = zb_lo, zb_hi
+    Do izb = 1, nzbatchmx
       If ( bdf_active(izb) ) Then
         !XDIR XLOOP_INNER(2)
         Do j = 0, max_order
@@ -668,10 +785,10 @@ Contains
     EndDo
 
     If ( idiag >= 3 ) Then
-      !XDIR XUPDATE XWAIT(tid) &
+      !XDIR XUPDATE XWAIT(gpu_queue) &
       !XDIR XHOST(q,tdel,z,zt0,yt,ydot,t9t,t9dot)
-      Do izb = zb_lo, zb_hi
-        izone = izb + szbatch - zb_lo
+      Do izb = 1, nzbatchmx
+        izone = szbatch + izb - 1
         Write(lun_diag,"(a,2i5,i3,1es12.4)") 'BDF Predict',kstep,izone,q(izb),tdel(izb)
         Write(lun_diag,"(2x,a5,6es15.7)") (nname(i), &
           zt0(i,0,izb),z(i,0,izb),yt(i,izb), &
@@ -721,12 +838,12 @@ Contains
     Character(5) :: ewtname(2)
     Integer :: iewt(2), i, j, izb, izone
 
-    !XDIR XLOOP_OUTER(1) XASYNC(tid) &
+    !XDIR XLOOP_OUTER(1) XASYNC(gpu_queue) &
     !XDIR XPRESENT(bdf_active) &
     !XDIR XPRESENT(lvec,hvec,q,tq,gam,gamhat,gamratio,tdel) &
-    !XDIR PRIVATE(hsum,xi_inv,xistar_inv,alpha0,alpha0_hat,c,cinv) &
-    !XDIR PRIVATE(a1,a2,a3,a4,a5,a6)
-    Do izb = zb_lo, zb_hi
+    !XDIR XPRIVATE(hsum,xi_inv,xistar_inv,alpha0,alpha0_hat,c,cinv) &
+    !XDIR XPRIVATE(a1,a2,a3,a4,a5,a6)
+    Do izb = 1, nzbatchmx
       If ( bdf_active(izb) ) Then
 
         ! Compute lvec and tq
@@ -742,10 +859,12 @@ Contains
         alpha0_hat = -1.0_dp
         hsum = tdel(izb)
         If ( q(izb) > 1 ) Then
+#ifndef XNET_OMP_OL
           !XDIR XLOOP_SERIAL(1) &
           !XDIR XREDUCTION(+,hsum) &
           !XDIR XREDUCTION(-,alpha0) &
           !XDIR XPRIVATE(xi_inv)
+#endif
           Do j = 2, q(izb)-1
             hsum = hsum + hvec(j-1,izb)
             xi_inv = tdel(izb) / hsum
@@ -805,11 +924,11 @@ Contains
     EndDo
 
     If ( idiag >= 3 ) Then
-      !XDIR XUPDATE XWAIT(tid) &
-      !XDIR HOST(bdf_active,q,tdel,tt,hvec,tq,ewt)
-      Do izb = zb_lo, zb_hi
+      !XDIR XUPDATE XWAIT(gpu_queue) &
+      !XDIR XHOST(bdf_active,q,tdel,tt,hvec,tq,ewt)
+      Do izb = 1, nzbatchmx
         If ( bdf_active(izb) ) Then
-          izone = izb + szbatch - zb_lo
+          izone = szbatch + izb - 1
           Write(lun_diag,"(a,2i5,i3,7es12.4)") 'BDF Update',kstep,izone,q(izb),tdel(izb),tt(izb)
           Write(lun_diag,"(2x,a5,6es12.4)") ' H',(hvec(i,izb),i=0,max_order)
           Write(lun_diag,"(2x,a5,4es12.4)") 'TQ',(tq(i,izb),i=-1,2)
@@ -855,11 +974,11 @@ Contains
     timer_nraph = timer_nraph - start_timer
 
     ! Load prediction into abundance vector and initialize masks
-    !XDIR XLOOP_OUTER(1) XASYNC(tid) &
+    !XDIR XLOOP_OUTER(1) XASYNC(gpu_queue) &
     !XDIR XPRESENT(bdf_active,yt,t9t,zt0,acor,nit_nr,nit_nrslv) &
     !XDIR XPRESENT(rebuild,refactor,iterate,converged,retry_ts) &
     !XDIR XPRESENT(p_age,j_age,gam,gamratio,crate,delp,diag,mult)
-    Do izb = zb_lo, zb_hi
+    Do izb = 1, nzbatchmx
       If ( bdf_active(izb) ) Then
         !XDIR XLOOP_INNER(1)
         Do i = 1, ny
@@ -878,7 +997,7 @@ Contains
       refactor(izb) = ( bdf_active(izb) .and. &
         ( retry_ts(izb) .or. p_age(izb) > max_p_age .or. abs(gamratio(izb)-1.0_dp) > dgmaxp ) )
 
-      ! Determine which zones' Jacobians need to be rebuilt
+      ! Determine which zones need rebuilt Jacobians
       rebuild(izb) = ( refactor(izb) .and. j_age(izb) > max_j_age )
 
       iterate(izb) = bdf_active(izb)
@@ -888,18 +1007,18 @@ Contains
       diag(izb) = 1.0_dp
       mult(izb) = -gam(izb)
     EndDo
-    !XDIR XUPDATE XWAIT(tid) &
+    !XDIR XUPDATE XWAIT(gpu_queue) &
     !XDIR XHOST(iterate,refactor,rebuild)
-    If ( iheat == 0 ) Call t9rhofind(kstep,tt(zb_lo:zb_hi),ntt(zb_lo:zb_hi),t9t(zb_lo:zb_hi), &
-      rhot(zb_lo:zb_hi),mask_in = retry_ts(zb_lo:zb_hi))
+    If ( iheat == 0 ) Call t9rhofind(kstep,tt,ntt,t9t, &
+      rhot,mask_in = retry_ts)
 
     ! Do the NR iteration
     Do kit = 1, max_it_nrslv
 
       ! Increment NR counter
-      !XDIR XLOOP_OUTER(1) XASYNC(tid) &
+      !XDIR XLOOP_OUTER(1) XASYNC(gpu_queue) &
       !XDIR XPRESENT(iterate,nit_nr,nit_nrslv)
-      Do izb = zb_lo, zb_hi
+      Do izb = 1, nzbatchmx
         If ( iterate(izb) ) Then
           nit_nr(izb) = nit_nr(izb) + 1
           nit_nrslv(izb) = nit_nrslv(izb) + 1
@@ -907,7 +1026,7 @@ Contains
       EndDo
 
       ! Only re-evaluate rates if first iteration or if need to re-evaluate Jacobian
-      Do izb = zb_lo, zb_hi
+      Do izb = 1, nzbatchmx
         If ( iheat > 0 ) Then
           eval_rates(izb) = iterate(izb)
         ElseIf ( kit == 1 ) Then
@@ -916,10 +1035,10 @@ Contains
           eval_rates(izb) = .false.
         EndIf
       EndDo
-      !XDIR XUPDATE XASYNC(tid) &
+      !XDIR XUPDATE XASYNC(gpu_queue) &
       !XDIR XDEVICE(eval_rates)
 
-      ! Update abundance derivatives and build Jacobian
+      ! Update reaction rates, abundance derivatives, and the Jacobian factorization
       Call cross_sect(mask_in = eval_rates)
       Call yderiv(mask_in = iterate)
       Call jacobian_build(mask_in = rebuild)
@@ -927,10 +1046,10 @@ Contains
       Call jacobian_decomp(kstep,mask_in = refactor)
 
       If ( idiag >= 4 ) Then
-        !XDIR XUPDATE XWAIT(tid) &
+        !XDIR XUPDATE XWAIT(gpu_queue) &
         !XDIR XHOST(refactor,rebuild,nit_nr,gam,gamratio,p_age,j_age)
-        Do izb = zb_lo, zb_hi
-          izone = izb + szbatch - zb_lo
+        Do izb = 1, nzbatchmx
+          izone = szbatch + izb - 1
           If ( refactor(izb) ) Write(lun_diag,"(a,3i5,2es14.7,i5)") &
             'BDF Refactor',kstep,izone,nit_nr(izb),gam(izb),abs(gamratio(izb)-1.0_dp),p_age(izb)
           If ( rebuild(izb) ) Write(lun_diag,"(a,3i5,2es14.7,i5)") &
@@ -938,12 +1057,12 @@ Contains
         EndDo
       EndIf
 
-      !XDIR XLOOP_OUTER(1) XASYNC(tid) &
+      !XDIR XLOOP_OUTER(1) XASYNC(gpu_queue) &
       !XDIR XPRESENT(refactor,rebuild,iterate) &
       !XDIR XPRESENT(gam,gamhat,gamratio,crate,p_age,j_age,lvec,acor) &
       !XDIR XPRESENT(yrhs,ydot,t9rhs,t9dot,zt0) &
-      !XDIR PRIVATE(cstar)
-      Do izb = zb_lo, zb_hi
+      !XDIR XPRIVATE(cstar)
+      Do izb = 1, nzbatchmx
 
         ! Reset Jacobian age
         If ( refactor(izb) ) Then
@@ -970,12 +1089,12 @@ Contains
       EndDo
 
       If ( idiag >= 4 ) Then
-        !XDIR XUPDATE XWAIT(tid) &
+        !XDIR XUPDATE XWAIT(gpu_queue) &
         !XDIR XHOST(iterate,nit_nr,gam,gamratio,tdel) &
         !XDIR XHOST(yrhs,ydot,yt,zt0,t9rhs,t9dot,t9t)
-        Do izb = zb_lo, zb_hi
+        Do izb = 1, nzbatchmx
           If ( iterate(izb) ) Then
-            izone = izb + szbatch - zb_lo
+            izone = szbatch + izb - 1
             Write(lun_diag,"(a,3i5,3es14.7)") &
               'BDF RHS',kstep,izone,nit_nr(izb),gam(izb),gamratio(izb),tdel(izb)
             Write(lun_diag,"(2x,a5,4es23.15)") &
@@ -987,13 +1106,14 @@ Contains
       EndIf
 
       ! Solve using factorized Newton matrix
-      Call jacobian_bksub(kstep,yrhs,dy,t9rhs,dt9,mask_in = iterate)
+      Call jacobian_bksub(kstep,yrhs,dy, &
+        & t9rhs,dt9,mask_in = iterate)
 
       ! Apply the iterative correction
-      !XDIR XLOOP_OUTER(1) XASYNC(tid) &
+      !XDIR XLOOP_OUTER(1) XASYNC(gpu_queue) &
       !XDIR XPRESENT(iterate,aa,yt,dy,t9t,dt9,zt0) &
       !XDIR XPRESENT(acor,dvec,ewt,del,delp,crate,dcon,tq,nit_nr)
-      Do izb = zb_lo, zb_hi
+      Do izb = 1, nzbatchmx
         If ( iterate(izb) ) Then
 
           ! Prevent abundance from becoming too small
@@ -1021,11 +1141,11 @@ Contains
       EndDo
 
       If ( idiag >= 3 ) Then
-        !XDIR XUPDATE XWAIT(tid) &
+        !XDIR XUPDATE XWAIT(gpu_queue) &
         !XDIR XHOST(iterate,nit_nr,dy,y,dt9,t9t,yt,del,dcon,crate)
-        Do izb = zb_lo, zb_hi
+        Do izb = 1, nzbatchmx
           If ( iterate(izb) ) Then
-            izone = izb + szbatch - zb_lo
+            izone = szbatch + izb - 1
             If ( idiag >= 4 ) Then
               idymx = maxloc(dy(:,izb),dim=1)
               Write(lun_diag,"(a10,3i5,a5,2es23.15)") &
@@ -1042,10 +1162,10 @@ Contains
       EndIf
 
       ! Test for convergence
-      !XDIR XLOOP_OUTER(1) XASYNC(tid) &
+      !XDIR XLOOP_OUTER(1) XASYNC(gpu_queue) &
       !XDIR XPRESENT(iterate,converged,refactor,rebuild,nit_nr,nit_nrslv,j_age) &
       !XDIR XPRESENT(dcon,acor,acnrm,ewt,del,delp,gamratio,yt,t9t,zt0)
-      Do izb = zb_lo, zb_hi
+      Do izb = 1, nzbatchmx
         If ( iterate(izb) ) Then
           converged(izb) = ( dcon(izb) < tol_nr )
 
@@ -1090,7 +1210,7 @@ Contains
           delp(izb) = del(izb)
         EndIf
       EndDo
-      !XDIR XUPDATE XWAIT(tid) &
+      !XDIR XUPDATE XWAIT(gpu_queue) &
       !XDIR XHOST(iterate,refactor,rebuild)
 
       ! Check that all zones are converged
@@ -1099,10 +1219,10 @@ Contains
     EndDo
     
     If ( idiag >= 2 ) Then
-      !XDIR XUPDATE XWAIT(tid) &
+      !XDIR XUPDATE XWAIT(gpu_queue) &
       !XDIR XHOST(converged,nit_nr,nit_nrslv,dcon,gamratio,crate,j_age,p_age)
-      Do izb = zb_lo, zb_hi
-        izone = izb + szbatch - zb_lo
+      Do izb = 1, nzbatchmx
+        izone = szbatch + izb - 1
         If ( converged(izb) ) Then
           Write(lun_diag,"(a,2i5,2i3,3es12.4,2i3)") &
             'BDF NR Conv',kstep,izone,nit_nr(izb),nit_nrslv(izb),dcon(izb),gamratio(izb),crate(izb),j_age(izb),p_age(izb)
@@ -1137,12 +1257,12 @@ Contains
     Real(dp) :: error
     Integer :: i, j, k, izb, izone
 
-    !XDIR XLOOP_OUTER(1) XASYNC(tid) &
+    !XDIR XLOOP_OUTER(1) XASYNC(gpu_queue) &
     !XDIR XPRESENT(bdf_active,restore,rescale,retry_ts) &
     !XDIR XPRESENT(nit_nr,nit_nrslv,nit_ts,ncf_ts,ierr_nr,ierr_ts,nerr_ts) &
     !XDIR XPRESENT(eta,eta_next,q,tq,q_age,deltaq,acnrm) &
     !XDIR XPRESENT(y,ydot0,t9,t9dot0,z,t,tdel,kmon,ktot)
-    Do izb = zb_lo, zb_hi
+    Do izb = 1, nzbatchmx
       restore(izb) = .false.
       rescale(izb) = .false.
       retry_ts(izb) = .false.
@@ -1274,16 +1394,16 @@ Contains
         nit_ts(izb) = nit_ts(izb) + 1
       EndIf
     EndDo
-    !XDIR XUPDATE XWAIT(tid) &
+    !XDIR XUPDATE XWAIT(gpu_queue) &
     !XDIR XHOST(ierr_nr,retry_ts)
 
     ! Log the failed integration attempts
     If ( idiag >= 1 ) Then
-      Do izb = zb_lo, zb_hi
-        !XDIR XUPDATE XWAIT(tid) &
+      Do izb = 1, nzbatchmx
+        !XDIR XUPDATE XWAIT(gpu_queue) &
         !XDIR XHOST(nit_nr,nit_ts,ncf_ts,t,tdel,tq,acnrm,nerr_ts,eta,q,retry_ts)
         If ( bdf_active(izb) ) Then
-          izone = izb + szbatch - zb_lo
+          izone = szbatch + izb - 1
           If ( nit_nr(izb) > max_it_nr ) Then
             If ( nit_ts(izb) >= max_it_ts ) Then
               Write(lun_stdout,"(a,2i5,1x,a)") 'BDF TS Fail',kstep,izone,'(Too many TS failures)'
@@ -1342,10 +1462,10 @@ Contains
     ! Local variables
     Integer :: i, j, k, izb, izone
 
-    !XDIR XLOOP_OUTER(1) XASYNC(tid) &
+    !XDIR XLOOP_OUTER(1) XASYNC(gpu_queue) &
     !XDIR XPRESENT(ierr_nr,q,acor,lvec,hvec,q_age,j_age,p_age,nscon) &
     !XDIR XPRESENT(yt,t9t,z,zt0)
-    Do izb = zb_lo, zb_hi
+    Do izb = 1, nzbatchmx
       If ( ierr_nr(izb) == BDF_STATUS_SUCCESS ) Then
 
         ! Apply corrections to Nordsieck vector
@@ -1375,11 +1495,11 @@ Contains
     EndDo
 
     If ( idiag >= 3 ) Then
-      !XDIR XUPDATE XWAIT(tid) &
+      !XDIR XUPDATE XWAIT(gpu_queue) &
       !XDIR XHOST(ierr_nr,q,acnrm,acor,zt0,z,yt,lvec,ydot,tdel,t9t,t9dot)
-      Do izb = zb_lo, zb_hi
+      Do izb = 1, nzbatchmx
         If ( ierr_nr(izb) == BDF_STATUS_SUCCESS ) Then
-          izone = izb + szbatch - zb_lo
+          izone = szbatch + izb - 1
           Write(lun_diag,"(a,2i5,i3,1es12.4)") 'BDF Correct',kstep,izone,q(izb),acnrm(izb)
           Write(lun_diag,"(2x,a5,8es15.7)") (nname(i), &
             acor(i,izb),zt0(i,0,izb),z(i,0,izb),yt(i,izb), &
@@ -1415,12 +1535,12 @@ Contains
     Real(dp) :: alpha0, alpha1, prod, xi, xiold, hsum, a1
     Integer :: i, j, izb, izone
 
-    !XDIR XLOOP_OUTER(1) XASYNC(tid) &
+    !XDIR XLOOP_OUTER(1) XASYNC(gpu_queue) &
     !XDIR XPRESENT(ierr_nr,eta,etaq,eta_next,tq,tq2save,z,hvec,ewt) &
     !XDIR XPRESENT(q,q_age,deltaq,acor,acorp,acorhat,acnrm,errorq,nscon)
-    Do izb = zb_lo, zb_hi
+    Do izb = 1, nzbatchmx
       If ( ierr_nr(izb) == BDF_STATUS_SUCCESS ) Then
-        izone = izb + szbatch - zb_lo
+        izone = szbatch + izb - 1
         !XDIR XLOOP_INNER(1)
         Do i = -1, 1
           errorq(i,izb) = 0.0_dp
@@ -1474,7 +1594,7 @@ Contains
             deltaq(izb) = +1
           EndIf
 
-          ! Don't increase stepsize if eta < eta_thresh
+          ! Do not increase stepsize if eta < eta_thresh
           If ( eta(izb) <= eta_thresh ) Then
             eta(izb) = 1.0_dp
             deltaq(izb) = 0
@@ -1499,12 +1619,12 @@ Contains
     EndDo
 
     If ( idiag >= 2 ) Then
-      !XDIR XUPDATE XWAIT(tid) &
+      !XDIR XUPDATE XWAIT(gpu_queue) &
       !XDIR XHOST(ierr_nr,eta_next,errorq,etaq,q_age,q,deltaq,eta)
-      Do izb = zb_lo, zb_hi
+      Do izb = 1, nzbatchmx
         If ( ierr_nr(izb) == BDF_STATUS_SUCCESS ) Then
           If ( eta_next(izb) > 1.0_dp ) Then
-            izone = izb + szbatch - zb_lo
+            izone = szbatch + izb - 1
             If ( idiag >= 3 ) Then
               Do i = -1, 1
                 If ( abs(errorq(i,izb)) > 0.0_dp ) Write(lun_diag,"(a,sp,i2,s,a,2es23.15)") &
@@ -1536,10 +1656,10 @@ Contains
     Real(dp) :: sq, sqm1, sqm2
     Integer :: fact, i, k, izb, izone
 
-    !XDIR XLOOP_OUTER(1) XASYNC(tid) &
+    !XDIR XLOOP_OUTER(1) XASYNC(gpu_queue) &
     !XDIR XPRESENT(ierr_nr,q,deltaq,sddat,acnrm,tq,z,ewt,nscon,detect) &
     !XDIR XPRIVATE(sq,sqm1,sqm2,fact)
-    Do izb = zb_lo, zb_hi
+    Do izb = 1, nzbatchmx
       If ( ierr_nr(izb) == BDF_STATUS_SUCCESS ) Then
         If ( q(izb) >= 3 ) Then
           !XDIR XLOOP_INNER(1)
@@ -1561,9 +1681,9 @@ Contains
         q(izb) >= 3 .and. deltaq(izb) >= 0 .and. nscon(izb) >= q(izb)+5 )
     EndDo
     Call bdf_stab_detect(detect,ldflag)
-    !XDIR XLOOP_OUTER(1) XASYNC(tid) &
+    !XDIR XLOOP_OUTER(1) XASYNC(gpu_queue) &
     !XDIR XPRESENT(detect,ldflag,deltaq,eta,eta_next,etaq,nscon)
-    Do izb = zb_lo, zb_hi
+    Do izb = 1, nzbatchmx
       If ( detect(izb) ) Then
         If ( ldflag(izb) > 3 ) Then
           deltaq(izb) = -1
@@ -1574,11 +1694,11 @@ Contains
       EndIf
     EndDo
     If ( idiag >= 2 ) Then
-      !XDIR XUPDATE XWAIT(tid) &
+      !XDIR XUPDATE XWAIT(gpu_queue) &
       !XDIR XHOST(ldflag,q,eta,ldflag)
-      Do izb = zb_lo, zb_hi
+      Do izb = 1, nzbatchmx
         If ( ldflag(izb) > 3 ) Then
-          izone = izb + szbatch - zb_lo
+          izone = szbatch + izb - 1
           Write(lun_diag,"(a,2i5,i3,es12.4,sp,i3,s)") &
             'BDF Stab',kstep,izone,q(izb),eta(izb),ldflag(izb)
         EndIf
@@ -1596,10 +1716,10 @@ Contains
     Implicit None
 
     ! Input variables
-    Logical, Intent(in) :: mask(zb_lo:zb_hi)
+    Logical, Intent(in) :: mask(nzbatchmx)
 
     ! Output variables
-    Integer, Intent(out) :: kflag(zb_lo:zb_hi)
+    Integer, Intent(out) :: kflag(nzbatchmx)
 
     ! Local variables
     Real(dp), Parameter :: rrcut = 0.98_dp
@@ -1616,16 +1736,18 @@ Contains
     Real(dp) :: ratp, ratm, qfac1, qfac2, bb, rrb
     Integer :: i, j, k, kmin, it, izb, izone
 
-    !XDIR XLOOP_OUTER(1) XASYNC(tid) &
+    !XDIR XLOOP_OUTER(1) XASYNC(gpu_queue) &
     !XDIR XPRESENT(mask,kflag,sddat,q) &
     !XDIR XPRIVATE(rat,rav,qkr,sigsq,smin,smax,ssmax,ssdat) &
     !XDIR XPRIVATE(qp,rrc,sqmx,qjk,vrat,qc,qco) &
     !XDIR XPRIVATE(rr,smink,smaxk,sumrat,sumrsq,vmin,vmax,drrmax,adrr) &
     !XDIR XPRIVATE(tem,sqmax,saqk,s,sqmaxk,saqj,sqmin) &
-    !XDIR XPRIVATE(ratp,ratm,qfac1,qfac2,bb,rrb)
-    loop0: Do izb = zb_lo, zb_hi
+    !XDIR XPRIVATE(ratp,ratm,qfac1,qfac2,bb,rrb) &
+    !XDIR XPRIVATE(rsa,rsb,rsc,rsd,rd1a,rd1b,rd1c,rd2a,rd2b,rd3a,cest1,corr1)
+    loop0: Do izb = 1, nzbatchmx
       kflag(izb) = 0
       If ( mask(izb) ) Then
+        zone: Do
         !XDIR XLOOP_INNER(2)
         Do k = 1, 3
           Do i = 1, 5
@@ -1683,7 +1805,7 @@ Contains
         If ( vmin < vrrtol*vrrtol ) Then
           If ( vmax > vrrt2*vrrt2 ) Then
             kflag(izb) = -2
-            Cycle loop0
+            Exit zone
           Else
             rr = 0.0_dp
             !XDIR XLOOP_INNER(1) &
@@ -1700,7 +1822,7 @@ Contains
             EndDo
             If ( drrmax > vrrt2 ) Then
               kflag(izb) = -3
-              Cycle loop0
+              Exit zone
             Else
               kflag(izb) = 1
             EndIf
@@ -1708,7 +1830,7 @@ Contains
         Else
           If ( abs(qco(1,1)) < small*ssmax(1) ) Then
             kflag(izb) = -4
-            Cycle loop0
+            Exit zone
           EndIf
           !XDIR XLOOP_INNER(1)
           Do k = 2, 3
@@ -1720,7 +1842,7 @@ Contains
           EndDo
           If ( abs(qco(2,2)) < small*ssmax(2) ) Then
             kflag(izb) = -4
-            Cycle loop0
+            Exit zone
           EndIf
           !XDIR XLOOP_INNER(1)
           Do i = 3, 5
@@ -1728,12 +1850,12 @@ Contains
           EndDo
           If ( abs(qco(4,3)) < small*ssmax(3) ) Then
             kflag(izb) = -4
-            Cycle loop0
+            Exit zone
           EndIf
           rr = -qco(5,3)/qco(4,3)
           If ( rr < small .or. rr > 100.0_dp ) Then
             kflag(izb) = -5
-            Cycle loop0
+            Exit zone
           EndIf
           sqmax = -huge(0.0_dp)
           !XDIR XLOOP_INNER(1) &
@@ -1782,12 +1904,10 @@ Contains
             EndDo
             If ( sqmin > sqtol ) Then
               kflag(izb) = -6
-              Cycle loop0
+              Exit zone
             EndIf
           EndIf
         EndIf
-        !XDIR XLOOP_INNER(1) &
-        !XDIR XPRIVATE(rsa,rsb,rsc,rsd,rd1a,rd1b,rd1c,rd2a,rd2b,rd3a,cest1,corr1)
         Do k = 1, 3
           rsa = ssdat(1,k)
           rsb = ssdat(2,k)*rr
@@ -1801,19 +1921,19 @@ Contains
           rd3a = rd2a - rd2b
           If ( abs(rd1b) < small*smax(k) ) Then
             kflag(izb) = -7
-            Cycle loop0
+            Exit zone
           EndIf
           cest1 = -rd3a/rd1b
           If ( cest1 < small .or. cest1 > 4.0_dp ) Then
             kflag(izb) = -7
-            Cycle loop0
+            Exit zone
           EndIf
           corr1 = (rd2b/cest1)/(rr*rr)
           sigsq(k) = ssdat(3,k) + corr1
         EndDo
         If ( sigsq(2) < small ) Then
           kflag(izb) = -8
-          Cycle loop0
+          Exit zone
         EndIf
         ratp = sigsq(3) / sigsq(2)
         ratm = sigsq(1) / sigsq(2)
@@ -1823,18 +1943,20 @@ Contains
         tem = 1.0_dp - qfac2*bb
         If ( abs(tem) < small ) Then
           kflag(izb) = -8
-          Cycle loop0
+          Exit zone
         EndIf
         rrb = 1.0_dp / tem
         If ( abs(rrb - rr) > rrtol ) Then
           kflag(izb) = -9
-          Cycle loop0
+          Exit zone
         EndIf
         If ( rr > rrcut ) Then
           If ( kflag(izb) == 1 ) kflag(izb) = 4
           If ( kflag(izb) == 2 ) kflag(izb) = 5
           If ( kflag(izb) == 3 ) kflag(izb) = 6
         EndIf
+        Exit zone
+        EndDo zone
       EndIf
     EndDo loop0
 
@@ -1856,19 +1978,19 @@ Contains
     Integer :: i, j, izb, izone
 
     If ( idiag >= 2 ) Then
-      !XDIR XUPDATE XWAIT(tid) &
+      !XDIR XUPDATE XWAIT(gpu_queue) &
       !XDIR XHOST(deltaq,q)
-      Do izb = zb_lo, zb_hi
-        izone = izb + szbatch - zb_lo
+      Do izb = 1, nzbatchmx
+        izone = szbatch + izb - 1
         If ( deltaq(izb) /= 0 ) Write(lun_diag,"(a,2i5,i3,sp,i3,s)") &
           'BDF Order Change',kstep,izone,q(izb)+deltaq(izb),deltaq(izb)
       EndDo
     EndIf
 
-    !XDIR XLOOP(1) XASYNC(tid) &
+    !XDIR XLOOP(1) XASYNC(gpu_queue) &
     !XDIR XPRESENT(tdel,deltaq,q,q_age,lvec,hvec,acor,z) &
     !XDIR XPRIVATE(alpha0,alpha1,prod,xi,xiold,hsum,a1)
-    Do izb = zb_lo, zb_hi
+    Do izb = 1, nzbatchmx
       If ( deltaq(izb) == -1 ) Then
 
         ! Decrease order
@@ -1940,25 +2062,29 @@ Contains
     !-----------------------------------------------------------------------------------------------
     ! This subroutine rescales the Nordsieck vector and timestep for a new eta.
     !-----------------------------------------------------------------------------------------------
-    Use xnet_conditions, Only: tdel, t, tt
+    Use xnet_conditions, Only: tdel, t, tt, tstop
     Implicit None
 
     ! Input variables
-    Logical, Intent(in) :: mask(zb_lo:zb_hi)
+    Logical, Intent(in) :: mask(nzbatchmx)
 
     ! Local variables
     Integer :: i, j, izb
+    Logical :: selected_stop
 
-    !XDIR XENTER_DATA ASYNC(tid) &
+    !XDIR XENTER_DATA XASYNC(gpu_queue) &
     !XDIR XCOPYIN(mask)
 
-    !XDIR XLOOP_OUTER(1) XASYNC(tid) &
-    !XDIR XPRESENT(mask,tdel,t,tt,eta,dt_scale,hvec,q,z,nscon)
-    Do izb = zb_lo, zb_hi
+    !XDIR XLOOP_OUTER(1) XASYNC(gpu_queue) &
+    !XDIR XPRESENT(mask,retry_ts,tdel,t,tt,tstop,eta,dt_scale,hvec,q,z,nscon) &
+    !XDIR XPRIVATE(selected_stop)
+    Do izb = 1, nzbatchmx
       If ( mask(izb) ) Then
+        ! A rejected trial sets retry_ts; an initial adjustment keeps the selected stop.
+        selected_stop = .not. retry_ts(izb) .and. tt(izb) == tstop(izb) .and. tdel(izb) == tstop(izb)-t(izb)
         tdel(izb) = eta(izb) * dt_scale(izb)
         hvec(0,izb) = tdel(izb)
-        tt(izb) = t(izb) + tdel(izb)
+        If ( .not. selected_stop ) tt(izb) = t(izb) + tdel(izb)
         ! Scale Nordsieck vector to account for change in stepsize
         !XDIR XLOOP_INNER(2)
         Do j = 1, q(izb)
@@ -1971,7 +2097,7 @@ Contains
       EndIf
     EndDo
 
-    !XDIR XEXIT_DATA ASYNC(tid) &
+    !XDIR XEXIT_DATA XASYNC(gpu_queue) &
     !XDIR XCOPYOUT(mask)
 
     Return
@@ -1984,17 +2110,17 @@ Contains
     Implicit None
 
     ! Input variables
-    Logical, Intent(in) :: mask(zb_lo:zb_hi)
+    Logical, Intent(in) :: mask(nzbatchmx)
 
     ! Local variables
     Integer :: i, j, izb
 
-    !XDIR XENTER_DATA ASYNC(tid) &
+    !XDIR XENTER_DATA XASYNC(gpu_queue) &
     !XDIR XCOPYIN(mask)
 
-    !XDIR XLOOP_OUTER(1) XASYNC(tid) &
+    !XDIR XLOOP_OUTER(1) XASYNC(gpu_queue) &
     !XDIR XPRESENT(mask,z,z0)
-    Do izb = zb_lo, zb_hi
+    Do izb = 1, nzbatchmx
       If ( mask(izb) ) Then
         !XDIR XLOOP_INNER(2)
         Do j = 0, max_order
@@ -2005,7 +2131,7 @@ Contains
       EndIf
     EndDo
 
-    !XDIR XEXIT_DATA ASYNC(tid) &
+    !XDIR XEXIT_DATA XASYNC(gpu_queue) &
     !XDIR XCOPYOUT(mask)
 
     Return
@@ -2049,9 +2175,9 @@ Contains
     !-----------------------------------------------------------------------------------------------
     ! This routine returns the error weights for comparing errors in y
     !-----------------------------------------------------------------------------------------------
-    !XDIR XROUTINE_VECTOR
     Use xnet_controls, Only: iconvc, ymin
     Implicit None
+    !XDIR XROUTINE_VECTOR
 
     ! Input variables
     Real(dp), Intent(in) :: y(n), rtol(n), atol(n)
@@ -2094,8 +2220,8 @@ Contains
     !   iconvc = 3 : RMS norm
     !-----------------------------------------------------------------------------------------------
     Use xnet_controls, Only: iconvc
-    !XDIR XROUTINE_VECTOR
     Implicit None
+    !XDIR XROUTINE_VECTOR
 
     ! Input variables
     Real(dp), Intent(in) :: x(n), wt(n)

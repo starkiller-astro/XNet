@@ -3,7 +3,9 @@
 ! This file contains the module defining Fortran interfaces for the OpenACC Runtime Library
 !***************************************************************************************************
 
-module openaccf
+#include "xnet_macros.fh"
+
+module xnet_openaccf
   !-------------------------------------------------------------------------------------------------
   ! Interface to OpenACC routines
   !-------------------------------------------------------------------------------------------------
@@ -13,7 +15,7 @@ module openaccf
   implicit none
 
   integer(c_long_long) :: acc_queue
-  !$omp threadprivate(acc_queue)
+  !XOMP threadprivate(acc_queue)
 
   !enum, bind(c) !:: acc_device_t
   !  enumerator :: acc_device_none = 0
@@ -117,4 +119,4 @@ contains
     return
   end function acc_on_device
 
-end module openaccf
+end module xnet_openaccf

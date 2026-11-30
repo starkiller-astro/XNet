@@ -3,7 +3,9 @@
 ! This file contains the module defining Fortran interfaces for the hipBLAS library
 !***************************************************************************************************
 
-module hipblasf
+#include "xnet_macros.fh"
+
+module xnet_hipblasf
   !-------------------------------------------------------------------------------------------------
   ! Interface to hipBLAS routines
   !-------------------------------------------------------------------------------------------------
@@ -22,15 +24,19 @@ module hipblasf
     hipblasDaxpy, &
     hipblasDgemm, &
     hipblasDgemmStridedBatched, &
+    hipblasDgetrf, &
     hipblasDgetrfBatched, &
+    hipblasDgetrfStridedBatched, &
+    hipblasDgetrs, &
     hipblasDgetrsBatched, &
+    hipblasDgetrsStridedBatched, &
     hipblasDgemv, &
     hipblasDtrsv, &
     hipblasDtrsm, &
     hipblasDgeam, &
     hipblasDdgmm
 
-  type(c_ptr) :: hipblas_handle
-  !$omp threadprivate(hipblas_handle)
+  type(c_ptr) :: hipblas_handle = c_null_ptr
+  !XOMP threadprivate(hipblas_handle)
 
-end module hipblasf
+end module xnet_hipblasf

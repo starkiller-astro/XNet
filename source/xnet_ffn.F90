@@ -32,13 +32,43 @@ Module xnet_ffn
   Real(dp), Parameter :: lqkmin = -90.0, qkmin = 1.0e-90
   Real(dp), Parameter :: lrfmin = -30.0, rfmin = 1.0e-30
 
+  !XOMP threadprivate(qkffn,phasei,dphaseidt9,rffn,dlnrffndt9)
+
 Contains
+
+  Subroutine ffn_workspace_initialize(nffn)
+    !-----------------------------------------------------------------------------------------------
+    ! Allocate per-zone FFN rate arrays on each thread and establish persistent device mappings.
+    !-----------------------------------------------------------------------------------------------
+    Use xnet_controls, Only: nzbatchmx, gpu_queue
+    Implicit None
+    Integer, Intent(in) :: nffn
+
+    !XOMP parallel default(shared)
+    If ( nffn > 0 ) Then
+      Allocate (qkffn(0:nffn,nzbatchmx))
+    Else
+      Allocate (qkffn(1,nzbatchmx))
+    EndIf
+    Allocate (phasei(max(1,nffn),nzbatchmx),dphaseidt9(max(1,nffn),nzbatchmx))
+    Allocate (rffn(max(1,nffn),nzbatchmx),dlnrffndt9(max(1,nffn),nzbatchmx))
+    qkffn = 0.0
+    phasei = 0.0
+    dphaseidt9 = 0.0
+    !XDIR XENTER_DATA XASYNC(gpu_queue) &
+    !XDIR XCOPYIN(qkffn,phasei,dphaseidt9) &
+    !XDIR XCREATE(rffn,dlnrffndt9)
+    !XDIR XWAIT(gpu_queue)
+    !XOMP end parallel
+    Return
+  End Subroutine ffn_workspace_initialize
+
 
   Subroutine read_ffn_data(nffn,data_dir)
     !-----------------------------------------------------------------------------------------------
     ! This routine decides whether to call the standard read or the logft table read
     !-----------------------------------------------------------------------------------------------
-    Use xnet_controls, Only: iweak0, nzevolve
+    Use xnet_controls, Only: iweak0
     Implicit None
 
     ! Input variables
@@ -49,18 +79,13 @@ Contains
     has_logft = 0
 
     Allocate (ffnsum(nffn,ngrid),ffnenu(nffn,ngrid))
-    Allocate (qkffn(0:nffn,nzevolve))
     Allocate (ffn_ec(nffn,ngrid),ffn_beta(nffn,ngrid))
     Allocate (ffn_qval(nffn))
-    Allocate (phasei(nffn,nzevolve),dphaseidt9(nffn,nzevolve))
     ffnsum = 0.0
     ffnenu = 0.0
-    qkffn = 0.0
     ffn_ec = 0.0
     ffn_beta = 0.0
     ffn_qval = 0.0
-    phasei = 0.0
-    dphaseidt9 = 0.0
 
     If ( abs(iweak0) == 2 ) Then  ! Allows to use -2 for weak interactions only
       Call read_ffn_data_logft(nffn,data_dir)
@@ -141,50 +166,49 @@ Contains
     ! This routine calculates the reaction rates for FFN weak rates
     !-----------------------------------------------------------------------------------------------
     Use xnet_constants, Only: ln_2, ln_10, bok, m_e
-    Use xnet_controls, Only: iheat, zb_lo, zb_hi, lzactive, tid
+    Use xnet_controls, Only: idiag, iheat, lun_diag, lzactive, gpu_queue, nzbatchmx
     Use xnet_conditions, Only: etae
     Use xnet_types, Only: dp
-    Use xnet_controls, Only: lun_diag, idiag
-
     Implicit None
 
     ! Input variables
     Integer, Intent(in)  :: nffn              ! Number of FFN rates
-    Real(dp), Intent(in) :: t9(zb_lo:zb_hi)   ! Temperature [GK]
-    Real(dp), Intent(in) :: ene(zb_lo:zb_hi)  ! Electron Density [g cm^{-3}]
+    Real(dp), Intent(in) :: t9(nzbatchmx)   ! Temperature [GK]
+    Real(dp), Intent(in) :: ene(nzbatchmx)  ! Electron Density [g cm^{-3}]
 
     ! Output variables
-    Real(dp), Intent(out) :: rf(nffn,zb_lo:zb_hi)       ! Temperature and density dependent FFN rates
-    Real(dp), Intent(out) :: dlnrfdt9(nffn,zb_lo:zb_hi) ! Temperature and density dependent log FFN rate derivatives
+    Real(dp), Intent(out) :: rf(nffn,nzbatchmx)       ! Temperature and density dependent FFN rates
+    Real(dp), Intent(out) :: dlnrfdt9(nffn,nzbatchmx) ! Temperature and density dependent log FFN rate derivatives
 
     ! Optional variables
-    Logical, Optional, Target, Intent(in) :: mask_in(zb_lo:zb_hi)
+    Logical, Optional, Target, Intent(in) :: mask_in(nzbatchmx)
 
     ! Local variables
     Real(dp) :: r1, r2, dr1, dr2, dr1_ec, dr2_ec
     Real(dp) :: qdr1, qdr2, qr1, qr2, qk
     Real(dp) :: rf_beta, rf_ec, cheme
-    Real(dp) :: enel, dt9, dene, rdt9, rdene, drbeta_dt, drec_dt
+    Real(dp) :: enel, dt9, dene, rdt9, rdene, drbeta_dt, drec_dt, table_slope
     Integer :: i, izb, k, le1, i1, i2, i3, i4
-    Integer :: lt1(zb_lo:zb_hi)
+    Integer :: lt1(nzbatchmx)
     Logical, Pointer :: mask(:)
 
     If ( present(mask_in) ) Then
-      mask(zb_lo:) => mask_in
+      mask => mask_in
     Else
-      mask(zb_lo:) => lzactive(zb_lo:zb_hi)
+      mask => lzactive
     EndIf
     If ( .not. any(mask) ) Return
 
-    !XDIR XENTER_DATA XASYNC(tid) &
+    !XDIR XENTER_DATA XASYNC(gpu_queue) &
     !XDIR XCREATE(rf,dlnrfdt9,lt1) &
     !XDIR XCOPYIN(mask,t9,ene)
 
+    ! Phase space uses the actual state, independently of held logft table values.
     ! Pre-calculate phase space integrals and derivatives
-    !XDIR XLOOP(2) XASYNC(tid) &
+    !XDIR XLOOP(2) XASYNC(gpu_queue) &
     !XDIR XPRESENT(mask,t9,etae,has_logft,ffn_qval,phasei,dphaseidt9) &
     !XDIR XPRIVATE(cheme)
-    Do izb = zb_lo, zb_hi
+    Do izb = 1, nzbatchmx
       Do k = 1, nffn
         If ( mask(izb) .and. has_logft(k) > 0 ) Then
           cheme = etae(izb)*bok*t9(izb) + m_e
@@ -194,9 +218,11 @@ Contains
       EndDo
     EndDo
 
-    !XDIR XLOOP_OUTER(1) XASYNC(tid) &
+    !XDIR XLOOP_OUTER(1) XASYNC(gpu_queue) &
     !XDIR XPRESENT(mask,t9,lt1)
-    Do izb = zb_lo, zb_hi
+    Do izb = 1, nzbatchmx
+      ! Keep inactive indices valid when interpolation is hoisted before its mask.
+      lt1(izb) = 1
       If ( mask(izb) ) Then
 
         ! Find the temperature grid point
@@ -204,27 +230,32 @@ Contains
         Do i = 1, nt9grid
           If ( t9(izb) <= t9grid(i) ) Exit
         EndDo
-        lt1(izb) = max(i-1,1)
+        lt1(izb) = min(max(i-1,1),nt9grid-1)
       End If
     End Do
 
-    !XDIR XLOOP(2) XASYNC(tid) &
+    !XDIR XLOOP(2) XASYNC(gpu_queue) &
     !XDIR XPRESENT(mask,t9,lt1,ene,rf,dlnrfdt9,has_logft,ffnsum,ffn_ec,ffn_beta) &
     !XDIR XPRESENT(phasei,dphaseidt9) &
-    !XDIR XPRIVATE(enel,le1,dt9,rdt9,dene,rdene,i1,i2,i3,i4) &
+    !XDIR XPRIVATE(enel,le1,dt9,rdt9,dene,rdene,i1,i2,i3,i4,table_slope) &
     !XDIR XPRIVATE(dr1,dr2,r1,r2,dr1_ec,dr2_ec,rf_ec,rf_beta,drbeta_dt,drec_dt) &
     !XDIR XPRIVATE(qdr1,qdr2,qr1,qr2,qk)
-    Do izb = zb_lo, zb_hi
+    Do izb = 1, nzbatchmx
       Do k = 1, nffn
         If ( mask(izb) ) Then
 
           ! Find the density grid point (on log grid)
-          enel = log10(ene(izb))
-          le1 = max(int(enel),1)
+          enel = min(max(log10(ene(izb)),enegrid(1)),enegrid(nenegrid))
+          le1 = min(max(int(enel),1),nenegrid-1)
+
+          ! Hold the nearest table edge outside either grid, without extrapolation.
+          ! At a temperature endpoint retain the adjacent interior derivative.
+          table_slope = 1.0_dp
+          If ( t9(izb) < t9grid(1) .or. t9(izb) > t9grid(nt9grid) ) table_slope = 0.0_dp
 
           ! Bi-linear interpolation
           dt9 = t9grid(lt1(izb)+1) - t9grid(lt1(izb))
-          rdt9 = (t9(izb) - t9grid(lt1(izb))) / dt9
+          rdt9 = min(max((t9(izb) - t9grid(lt1(izb))) / dt9,0.0_dp),1.0_dp)
           dene = enegrid(le1+1) - enegrid(le1)
           rdene = (enel - enegrid(le1)) / dene
           i1 = nt9grid*(le1-1) + lt1(izb)
@@ -274,10 +305,10 @@ Contains
               dlnrfdt9(k,izb) = 0.0
             Else
               If (rf_ec < rfmin) Then
-                dlnrfdt9(k,izb) = ln_10 * ( rdene*dr2 + (1.0-rdene)*dr1 ) / dt9
+                dlnrfdt9(k,izb) = ln_10 * ( rdene*dr2 + (1.0-rdene)*dr1 ) * table_slope / dt9
               Else
-                drbeta_dt = rf_beta*ln_10 * ( rdene*dr2 + (1.0-rdene)*dr1 ) / dt9
-                drec_dt = rf_ec * ( -ln_10 * ( rdene*dr2_ec + (1.0-rdene)*dr1_ec ) / dt9 &
+                drbeta_dt = rf_beta*ln_10 * ( rdene*dr2 + (1.0-rdene)*dr1 ) * table_slope / dt9
+                drec_dt = rf_ec * ( -ln_10 * ( rdene*dr2_ec + (1.0-rdene)*dr1_ec ) * table_slope / dt9 &
                   & + dphaseidt9(k,izb) / phasei(k,izb) )
                 dlnrfdt9(k,izb) = ( drbeta_dt + drec_dt ) / rf(k,izb)
               EndIf
@@ -293,7 +324,7 @@ Contains
               dlnrfdt9(k,izb) = 0.0
             Else
               rf(k,izb) = 10.0**rf(k,izb)
-              dlnrfdt9(k,izb) = ln_10 * ( rdene*dr2 + (1.0-rdene)*dr1 ) / dt9
+              dlnrfdt9(k,izb) = ln_10 * ( rdene*dr2 + (1.0-rdene)*dr1 ) * table_slope / dt9
             EndIf
           EndIf
         EndIf
@@ -301,9 +332,9 @@ Contains
     EndDo
 
     If ( idiag >= 5 ) Then
-      !XDIR XUPDATE XWAIT(tid) &
+      !XDIR XUPDATE XWAIT(gpu_queue) &
       !XDIR XHOST(rf,dlnrfdt9,phasei,dphaseidt9)
-      Do izb = zb_lo, zb_hi
+      Do izb = 1, nzbatchmx
         If ( mask(izb) ) Then
           Do k = 1, nffn
             If ( has_logft(k) > 0 ) Then
@@ -315,7 +346,7 @@ Contains
       EndDo
     EndIf
 
-    !XDIR XEXIT_DATA XASYNC(tid) &
+    !XDIR XEXIT_DATA XASYNC(gpu_queue) &
     !XDIR XCOPYOUT(rf,dlnrfdt9) &
     !XDIR XDELETE(lt1) &
     !XDIR XDELETE(mask,t9,ene)
@@ -331,8 +362,8 @@ Contains
     Use xnet_constants, Only: m_e, bok
     Use xnet_types, Only: dp
     Use fd, Only: fd0h, fd2h, fd4h, fd6h, fd8h
-    !XDIR XROUTINE_SEQ
     Implicit None
+    !XDIR XROUTINE_SEQ
 
     ! Input variables
     Real(dp), Intent(in) :: t9, chem, qec
@@ -419,5 +450,38 @@ Contains
 
     Return
   End Subroutine effphase
+
+  Subroutine ffn_finalize
+    !-----------------------------------------------------------------------------------------------
+    ! Remove device mappings before releasing FFN tables and rate work arrays.
+    !-----------------------------------------------------------------------------------------------
+    Use xnet_controls, Only: gpu_queue
+    Implicit None
+    !XOMP parallel default(shared)
+    If ( Allocated(qkffn) ) Then
+      !XDIR XEXIT_DATA XASYNC(gpu_queue) &
+      !XDIR XDELETE(qkffn,phasei,dphaseidt9,rffn,dlnrffndt9)
+      !XDIR XWAIT(gpu_queue)
+    EndIf
+    If ( Allocated(qkffn) ) Deallocate (qkffn)
+    If ( Allocated(phasei) ) Deallocate (phasei)
+    If ( Allocated(dphaseidt9) ) Deallocate (dphaseidt9)
+    If ( Allocated(rffn) ) Deallocate (rffn)
+    If ( Allocated(dlnrffndt9) ) Deallocate (dlnrffndt9)
+    !XOMP end parallel
+
+    If ( Allocated(ffnsum) ) Then
+      !XDIR XEXIT_DATA XASYNC(gpu_queue) &
+      !XDIR XDELETE(ffnsum,ffnenu,has_logft,ffn_ec,ffn_beta,ffn_qval)
+      !XDIR XWAIT(gpu_queue)
+    EndIf
+    If ( Allocated(ffn_ec) ) Deallocate (ffn_ec)
+    If ( Allocated(ffn_beta) ) Deallocate (ffn_beta)
+    If ( Allocated(ffnsum) ) Deallocate (ffnsum)
+    If ( Allocated(ffnenu) ) Deallocate (ffnenu)
+    If ( Allocated(ffn_qval) ) Deallocate (ffn_qval)
+    If ( Allocated(has_logft) ) Deallocate (has_logft)
+    Return
+  End Subroutine ffn_finalize
 
 End Module xnet_ffn

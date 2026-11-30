@@ -1,5 +1,5 @@
 !***************************************************************************************************
-! xnet_integrate_be.f90 10/18/17
+! xnet_integrate_be.F90 10/18/17
 ! Backward Euler solver
 !
 ! The routines in this file perform the Backward Euler time integration for the thermonuclear
@@ -25,7 +25,10 @@ Module xnet_integrate_be
   Real(dp), Allocatable :: t9rhs(:), dt9(:), relt9(:)
   Logical , Allocatable :: iterate(:), eval_rates(:), rebuild(:)
 
-  Public :: solve_be, be_init
+  Public :: solve_be, be_initialize, be_finalize
+
+  !XOMP threadprivate(inr,mykts,lzstep,testc,testc2,testm,testn,toln,xtot,xtot_init,rdt,mult,yrhs,dy,reldy,t9rhs)
+  !XOMP threadprivate(dt9,relt9,iterate,eval_rates,rebuild)
 
 Contains
 
@@ -38,12 +41,12 @@ Contains
     ! the iteration, yt(i) is the trial abundance at the end of the timestep, ydot(i) is the time
     ! derivative of the trial abundance calculated from reaction rates and tdel is the timestep.
     !-----------------------------------------------------------------------------------------------
-    Use nuclear_data, Only: ny
-    Use xnet_abundances, Only: y, yo, yt
+    Use nuclear_data, Only: ny, aa, zz
+    Use xnet_abundances, Only: y, yo, yt, xext, aext, zext
     Use xnet_conditions, Only: t, to, tt, tdel, tdel_next, tdelstart, t9, t9o, t9t, rho, rhoo, &
       & rhot, yeo, ye, yet, nt, nto, ntt, t9rhofind
-    Use xnet_controls, Only: idiag, iheat, kitmx, kmon, ktot, lun_diag, lun_stdout, tdel_maxmult, &
-      & szbatch, zb_lo, zb_hi, tid
+    Use xnet_controls, Only: idiag, iheat, kitmx, kmon, ktot, lun_diag, lun_stdout, tdel_maxmult, szbatch, nzbatchmx, &
+      & gpu_queue
     Use xnet_integrate, Only: timestep
     Use xnet_timers, Only: xnet_wtime, start_timer, stop_timer, timer_tstep
     Implicit None
@@ -52,23 +55,24 @@ Contains
     Integer, Intent(in) :: kstep
 
     ! Input/Output variables
-    Integer, Intent(inout) :: its(zb_lo:zb_hi) ! On input,  = 0 indicates active zone
+    Integer, Intent(inout) :: its(nzbatchmx) ! On input,  = 0 indicates active zone
                                                ! On output, = 1 if zone fails to converge
 
     ! Local variables
     Integer, Parameter :: ktsmx = 10
     Integer :: kts, k, izb, izone
+    Real(dp) :: atot, ztot
 
     start_timer = xnet_wtime()
     timer_tstep = timer_tstep - start_timer
 
-    !XDIR XENTER_DATA XASYNC(tid) &
+    !XDIR XENTER_DATA XASYNC(gpu_queue) &
     !XDIR XCOPYIN(its)
 
     ! If the zone has previously converged or failed, do not iterate
-    !XDIR XLOOP_OUTER(1) XASYNC(tid) &
+    !XDIR XLOOP_OUTER(1) XASYNC(gpu_queue) &
     !XDIR XPRESENT(its,inr,lzstep,mykts)
-    Do izb = zb_lo, zb_hi
+    Do izb = 1, nzbatchmx
       If ( its(izb) /= 0 ) Then
         inr(izb) = -1
         lzstep(izb) = .false.
@@ -86,12 +90,12 @@ Contains
     !-----------------------------------------------------------------------------------------------
     Do kts = 1, ktsmx
 
-      ! Attempt Backward Euler integration over desired timestep
+      ! Attempt Backward Euler integration over the desired timestep.
       Call step_be(kstep,inr)
 
-      !XDIR XLOOP_OUTER(1) XASYNC(tid) &
+      !XDIR XLOOP_OUTER(1) XASYNC(gpu_queue) &
       !XDIR XPRESENT(its,inr,tdel,tt,t,yet,ye,yt,y,mykts,kmon,ktot,lzstep)
-      Do izb = zb_lo, zb_hi
+      Do izb = 1, nzbatchmx
 
         ! If integration fails, reset abundances, reduce timestep and retry.
         If ( inr(izb) == 0 ) Then
@@ -123,16 +127,16 @@ Contains
         EndIf
         lzstep(izb) = ( inr(izb) == 0 )
       EndDo
-      !XDIR XUPDATE XWAIT(tid) &
+      !XDIR XUPDATE XWAIT(gpu_queue) &
       !XDIR XHOST(lzstep)
 
       ! Reset temperature and density for failed integrations
-      Call t9rhofind(kstep,tt(zb_lo:zb_hi),ntt(zb_lo:zb_hi), &
-        & t9t(zb_lo:zb_hi),rhot(zb_lo:zb_hi),mask_in = lzstep)
+      Call t9rhofind(kstep,tt,ntt, &
+        & t9t,rhot,mask_in = lzstep)
       If ( iheat > 0 ) Then
-        !XDIR XLOOP_OUTER(1) XASYNC(tid) &
+        !XDIR XLOOP_OUTER(1) XASYNC(gpu_queue) &
         !XDIR XPRESENT(lzstep,t9t,t9)
-        Do izb = zb_lo, zb_hi
+        Do izb = 1, nzbatchmx
           If ( lzstep(izb) ) Then
             t9t(izb) = t9(izb)
           EndIf
@@ -142,9 +146,9 @@ Contains
       ! For the last attempt, re-calculate timestep based on derivatives
       ! as is done for the first timestep.
       If ( kts == ktsmx-1 ) Then
-        !XDIR XLOOP_OUTER(1) XASYNC(tid) &
+        !XDIR XLOOP_OUTER(1) XASYNC(gpu_queue) &
         !XDIR XPRESENT(lzstep,tdel,tdelstart)
-        Do izb = zb_lo, zb_hi
+        Do izb = 1, nzbatchmx
           If ( lzstep(izb) ) Then
             tdel(izb) = 0.0
             tdelstart(izb) = 0.0
@@ -155,11 +159,11 @@ Contains
 
       ! Log the failed integration attempts
       If ( idiag >= 2 ) Then
-        !XDIR XUPDATE XWAIT(tid) &
+        !XDIR XUPDATE XWAIT(gpu_queue) &
         !XDIR XHOST(inr,tt,tdel)
-        Do izb = zb_lo, zb_hi
+        Do izb = 1, nzbatchmx
           If ( inr(izb) == 0 ) Then
-            izone = izb + szbatch - zb_lo
+            izone = szbatch + izb - 1
             Write(lun_diag,"(a,i5,i3,3es12.4)") 'BE TS Reduce',izone,kts,tt(izb),tdel(izb),tdel_maxmult
           EndIf
         EndDo
@@ -169,11 +173,13 @@ Contains
       If ( .not. any( lzstep ) ) Exit
     EndDo
 
-    ! Mark TS convergence only for zones which haven't previously failed or converged
-    !XDIR XLOOP_OUTER(1) XASYNC(tid) &
+    ! Mark TS convergence only for zones which have not previously failed or converged
+    !XDIR XLOOP_OUTER(1) XASYNC(gpu_queue) &
     !XDIR XPRESENT(its,inr,kmon,ktot,mykts,tdel,tdel_next,nt,nto,ntt,t,to,tt) &
-    !XDIR XPRESENT(t9,t9o,t9t,rho,rhoo,rhot,ye,yeo,yet,y,yo,yt)
-    Do izb = zb_lo, zb_hi
+    !XDIR XPRESENT(t9,t9o,t9t,rho,rhoo,rhot,ye,yeo,yet,y,yo,yt) &
+    !XDIR XPRESENT(aa,zz,xext,aext,zext) &
+    !XDIR XPRIVATE(atot,ztot)
+    Do izb = 1, nzbatchmx
       If ( inr(izb) >= 0 ) Then
         kmon(1,izb) = mykts(izb)
         ktot(1,izb) = ktot(1,izb) + mykts(izb)
@@ -188,12 +194,19 @@ Contains
           rhoo(izb) = rho(izb)
           rho(izb) = rhot(izb)
           yeo(izb) = ye(izb)
-          ye(izb) = yet(izb)
-          !XDIR XLOOP_INNER(1)
+          atot = 0.0_dp
+          ztot = 0.0_dp
+          !XDIR XLOOP_INNER(1) &
+          !XDIR XREDUCTION(+,atot,ztot)
           Do k = 1, ny
             yo(k,izb) = y(k,izb)
             y(k,izb) = yt(k,izb)
+            atot = atot + aa(k)*y(k,izb)
+            ztot = ztot + zz(k)*y(k,izb)
           EndDo
+          ! The last EOS evaluation precedes the final Newton correction. Report Ye from
+          ! the accepted composition, using the same normalization as the EOS moments.
+          ye(izb) = (ztot + xext(izb)/aext(izb)*zext(izb))/(atot + xext(izb))
         Else
           its(izb) = 1
         EndIf
@@ -202,17 +215,17 @@ Contains
 
     ! Log TS success/failure
     If ( idiag >= 0 ) Then
-      !XDIR XUPDATE XWAIT(tid) &
+      !XDIR XUPDATE XWAIT(gpu_queue) &
       !XDIR XHOST(inr)
-      Do izb = zb_lo, zb_hi
-        izone = izb + szbatch - zb_lo
+      Do izb = 1, nzbatchmx
+        izone = szbatch + izb - 1
         If ( inr(izb) > 0 .and. idiag >= 2 ) Then
-          !XDIR XUPDATE XWAIT(tid) &
+          !XDIR XUPDATE XWAIT(gpu_queue) &
           !XDIR XHOST(mykts(izb))
           Write(lun_diag,"(a,2i5,2i3)") &
             & 'BE TS Success',kstep,izone,mykts(izb),inr(izb)
         ElseIf ( inr(izb) == 0 ) Then
-          !XDIR XUPDATE XWAIT(tid) &
+          !XDIR XUPDATE XWAIT(gpu_queue) &
           !XDIR XHOST(mykts(izb),t(izb),tdel(izb),t9t(izb),rhot(izb))
           Write(lun_diag,"(a,2i5,4es12.4,2i3)") &
             & 'BE TS Fail',kstep,izone,t(izb),tdel(izb),t9t(izb),rhot(izb),inr(izb),mykts(izb)
@@ -221,7 +234,7 @@ Contains
       EndDo
     EndIf
 
-    !XDIR XEXIT_DATA XASYNC(tid) &
+    !XDIR XEXIT_DATA XASYNC(gpu_queue) &
     !XDIR XCOPYOUT(its)
 
     stop_timer = xnet_wtime()
@@ -238,8 +251,8 @@ Contains
     Use nuclear_data, Only: ny, aa, nname
     Use xnet_abundances, Only: y, ydot, yt, xext
     Use xnet_conditions, Only: t9, t9dot, t9t, tdel, nh
-    Use xnet_controls, Only: iconvc, idiag, iheat, ijac, kitmx, lun_diag, tolc, tolm, tolt9, ymin, &
-      & szbatch, zb_lo, zb_hi, tid
+    Use xnet_controls, Only: iconvc, idiag, iheat, ijac, kitmx, lun_diag, tolc, tolm, tolt9, ymin, szbatch, &
+      & nzbatchmx, gpu_queue
     Use xnet_integrate, Only: cross_sect, yderiv
     Use xnet_jacobian, Only: jacobian_bksub, jacobian_decomp, jacobian_build, jacobian_solve
     Use xnet_timers, Only: xnet_wtime, start_timer, stop_timer, timer_nraph
@@ -250,7 +263,7 @@ Contains
     Integer, Intent(in) :: kstep
 
     ! Input/Output variables
-    Integer, Intent(inout) :: inr(zb_lo:zb_hi) ! On input,  = 0 indicates active zone
+    Integer, Intent(inout) :: inr(nzbatchmx) ! On input,  = 0 indicates active zone
                                                !            =-1 indicates inactive zone
                                                ! On output, > 0 indicates # NR iterations if converged
 
@@ -262,13 +275,13 @@ Contains
     start_timer = xnet_wtime()
     timer_nraph = timer_nraph - start_timer
 
-    !XDIR XENTER_DATA XASYNC(tid) &
+    !XDIR XENTER_DATA XASYNC(gpu_queue) &
     !XDIR XCOPYIN(inr)
 
-    !XDIR XLOOP_OUTER(1) XASYNC(tid) &
+    !XDIR XLOOP_OUTER(1) XASYNC(gpu_queue) &
     !XDIR XPRESENT(inr,iterate,xtot_init,rdt,mult,aa,y,tdel,toln,xext) &
     !XDIR XPRIVATE(s1)
-    Do izb = zb_lo, zb_hi
+    Do izb = 1, nzbatchmx
       If ( inr(izb) == 0 ) Then
 
         ! Create mask for active zone integrations
@@ -293,12 +306,12 @@ Contains
         mult(izb) = 0.0
       EndIf
     EndDo
-    !XDIR XUPDATE XWAIT(tid) &
+    !XDIR XUPDATE XWAIT(gpu_queue) &
     !XDIR XHOST(iterate)
 
     ! The Newton-Raphson iteration occurs for at most kitmx iterations.
     Do kit = 1, kitmx
-      Do izb = zb_lo, zb_hi
+      Do izb = 1, nzbatchmx
 
         ! Rebuild and update LU factorization of the jacobian every ijac iterations
         rebuild(izb) = ( iterate(izb) .and. mod(kit-1,ijac) == 0 )
@@ -312,19 +325,20 @@ Contains
           eval_rates(izb) = .false.
         EndIf
       EndDo
-      !XDIR XUPDATE XASYNC(tid) &
+      !XDIR XUPDATE XASYNC(gpu_queue) &
       !XDIR XDEVICE(rebuild,eval_rates)
 
-      ! Calculate the reaction rates and abundance time derivatives
+      ! Update reaction rates, abundance time derivatives, and the Jacobian factorization
       Call cross_sect(mask_in = eval_rates)
       Call yderiv(mask_in = iterate)
-      Call jacobian_build(diag_in = rdt,mult_in = mult,mask_in = rebuild)
+      Call jacobian_build(diag_in = rdt,mult_in = mult, &
+        & mask_in = rebuild)
       Call jacobian_decomp(kstep,mask_in = rebuild)
 
       ! Calculate equation to zero
-      !XDIR XLOOP_OUTER(1) XASYNC(tid) &
+      !XDIR XLOOP_OUTER(1) XASYNC(gpu_queue) &
       !XDIR XPRESENT(iterate,yrhs,y,yt,rdt,ydot,t9rhs,t9,t9t,t9dot)
-      Do izb = zb_lo, zb_hi
+      Do izb = 1, nzbatchmx
         If ( iterate(izb) ) Then
           If ( kit > 1 ) Then
             !XDIR XLOOP_INNER(1)
@@ -348,11 +362,11 @@ Contains
         EndIf
       EndDo
       If ( idiag >= 4 ) Then
-        !XDIR XUPDATE XWAIT(tid) &
+        !XDIR XUPDATE XWAIT(gpu_queue) &
         !XDIR XHOST(yrhs,ydot,yt,t9rhs,t9dot,t9t,rdt)
-        Do izb = zb_lo, zb_hi
+        Do izb = 1, nzbatchmx
           If ( iterate(izb) ) Then
-            izone = izb + szbatch - zb_lo
+            izone = szbatch + izb - 1
             Write(lun_diag,"(a3,2i5,es14.7)") 'RHS',kstep,izone,rdt(izb)
             Write(lun_diag,"(a5,4es23.15)") (nname(i),yrhs(i,izb),ydot(i,izb),yt(i,izb),y(i,izb),i=1,ny)
             If ( iheat > 0 ) Write(lun_diag,"(a5,4es23.15)") 'T9',t9rhs(izb),t9dot(izb),t9t(izb),t9(izb)
@@ -362,7 +376,8 @@ Contains
 
       ! Solve the jacobian and calculate the changes in abundances, dy
       !Call jacobian_solve(kstep,yrhs,dy,t9rhs,dt9,mask_in = iterate)
-      Call jacobian_bksub(kstep,yrhs,dy,t9rhs,dt9,mask_in = iterate)
+      Call jacobian_bksub(kstep,yrhs,dy, &
+        & t9rhs,dt9,mask_in = iterate)
 
       ! Evolve the abundances and calculate convergence tests
       !-----------------------------------------------------------------------------------------
@@ -376,11 +391,11 @@ Contains
       ! Considering the uncertainties of the reaction rates, it is doubtful that the
       ! increased precision of testc is truly increased accuracy.
       !-----------------------------------------------------------------------------------------
-      !XDIR XLOOP_OUTER(1) XASYNC(tid) &
+      !XDIR XLOOP_OUTER(1) XASYNC(gpu_queue) &
       !XDIR XPRESENT(iterate,yt,dy,reldy,t9t,dt9,relt9,xtot,xtot_init,xext) &
       !XDIR XPRESENT(aa,inr,testm,testc,testc2,testn,toln) &
       !XDIR XPRIVATE(s1,s2,s3)
-      Do izb = zb_lo, zb_hi
+      Do izb = 1, nzbatchmx
         If ( iterate(izb) ) Then
           s1 = 0.0
           s2 = 0.0
@@ -427,15 +442,15 @@ Contains
           EndIf
         EndIf
       EndDo
-      !XDIR XUPDATE XWAIT(tid) &
+      !XDIR XUPDATE XWAIT(gpu_queue) &
       !XDIR XHOST(iterate)
 
       If ( idiag >= 3 ) Then
-        !XDIR XUPDATE XWAIT(tid) &
+        !XDIR XUPDATE XWAIT(gpu_queue) &
         !XDIR XHOST(inr,testm,testc,testc2,yt,dy,reldy,t9t,dt9,relt9)
-        Do izb = zb_lo, zb_hi
+        Do izb = 1, nzbatchmx
           If ( inr(izb) >= 0 ) Then
-            izone = izb + szbatch - zb_lo
+            izone = szbatch + izb - 1
             If ( idiag >= 4 ) Then
               irdymx = maxloc(reldy(:,izb),dim=1)
               idymx = maxloc(dy(:,izb),dim=1)
@@ -458,11 +473,11 @@ Contains
     EndDo
 
     If ( idiag >= 2 ) Then
-      !XDIR XUPDATE XWAIT(tid) &
+      !XDIR XUPDATE XWAIT(gpu_queue) &
       !XDIR XHOST(inr,xtot,testn,toln)
-      Do izb = zb_lo, zb_hi
+      Do izb = 1, nzbatchmx
         If ( inr(izb) >= 0 ) Then
-          izone = izb + szbatch - zb_lo
+          izone = szbatch + izb - 1
           If ( inr(izb) > 0 ) Then
             Write(lun_diag,"(a,3i5,3es12.4)") 'Conv',kstep,izone,inr(izb),xtot(izb),testn(izb),toln(izb)
           ElseIf ( inr(izb) == 0 ) Then
@@ -472,7 +487,7 @@ Contains
       EndDo
     EndIf
 
-    !XDIR XEXIT_DATA XASYNC(tid) &
+    !XDIR XEXIT_DATA XASYNC(gpu_queue) &
     !XDIR XCOPYOUT(inr)
 
     stop_timer = xnet_wtime()
@@ -481,26 +496,27 @@ Contains
     Return
   End Subroutine step_be
 
-  Subroutine be_init
+  Subroutine be_initialize
     !-----------------------------------------------------------------------------------------------
     ! This routine initializes the BE data structures
     !-----------------------------------------------------------------------------------------------
     Use nuclear_data, Only: ny
-    Use xnet_controls, Only: iconvc, tolc, tolm, nzevolve, tid
+    Use xnet_controls, Only: iconvc, tolc, tolm, gpu_queue, nzbatchmx
     Implicit None
 
-    If ( .not. allocated(inr) ) Allocate (inr(nzevolve))
-    If ( .not. allocated(mykts) ) Allocate (mykts(nzevolve))
-    If ( .not. allocated(lzstep) ) Allocate (lzstep(nzevolve))
+    !XOMP parallel default(shared)
+    If ( .not. allocated(inr) ) Allocate (inr(nzbatchmx))
+    If ( .not. allocated(mykts) ) Allocate (mykts(nzbatchmx))
+    If ( .not. allocated(lzstep) ) Allocate (lzstep(nzbatchmx))
     inr = 0
     mykts = 0
     lzstep = .false.
 
     ! Set convergence condition and tolerances
-    If ( .not. allocated(testc) ) Allocate (testc(nzevolve))
-    If ( .not. allocated(testc2) ) Allocate (testc2(nzevolve))
-    If ( .not. allocated(testm) ) Allocate (testm(nzevolve))
-    If ( .not. allocated(toln) ) Allocate (toln(nzevolve))
+    If ( .not. allocated(testc) ) Allocate (testc(nzbatchmx))
+    If ( .not. allocated(testc2) ) Allocate (testc2(nzbatchmx))
+    If ( .not. allocated(testm) ) Allocate (testm(nzbatchmx))
+    If ( .not. allocated(toln) ) Allocate (toln(nzbatchmx))
     testc = 0.0_dp
     testc2 = 0.0_dp
     testm = 0.0_dp
@@ -512,42 +528,87 @@ Contains
       toln = tolm
     EndIf
 
-    If ( .not. allocated(xtot) ) Allocate (xtot(nzevolve))
-    If ( .not. allocated(xtot_init) ) Allocate (xtot_init(nzevolve))
+    If ( .not. allocated(xtot) ) Allocate (xtot(nzbatchmx))
+    If ( .not. allocated(xtot_init) ) Allocate (xtot_init(nzbatchmx))
     xtot = 0.0_dp
     xtot_init = 0.0_dp
 
-    If ( .not. allocated(rdt) ) Allocate (rdt(nzevolve))
-    If ( .not. allocated(mult) ) Allocate (mult(nzevolve))
+    If ( .not. allocated(rdt) ) Allocate (rdt(nzbatchmx))
+    If ( .not. allocated(mult) ) Allocate (mult(nzbatchmx))
     rdt = 0.0_dp
     mult = 0.0_dp
 
-    If ( .not. allocated(yrhs) ) Allocate (yrhs(ny,nzevolve))
-    If ( .not. allocated(dy) ) Allocate (dy(ny,nzevolve))
-    If ( .not. allocated(reldy) ) Allocate (reldy(ny,nzevolve))
+    If ( .not. allocated(yrhs) ) Allocate (yrhs(ny,nzbatchmx))
+    If ( .not. allocated(dy) ) Allocate (dy(ny,nzbatchmx))
+    If ( .not. allocated(reldy) ) Allocate (reldy(ny,nzbatchmx))
     yrhs = 0.0_dp
     dy = 0.0_dp
     reldy = 0.0_dp
 
-    If ( .not. allocated(t9rhs) ) Allocate (t9rhs(nzevolve))
-    If ( .not. allocated(dt9) ) Allocate (dt9(nzevolve))
-    If ( .not. allocated(relt9) ) Allocate (relt9(nzevolve))
+    If ( .not. allocated(t9rhs) ) Allocate (t9rhs(nzbatchmx))
+    If ( .not. allocated(dt9) ) Allocate (dt9(nzbatchmx))
+    If ( .not. allocated(relt9) ) Allocate (relt9(nzbatchmx))
     t9rhs = 0.0_dp
     dt9 = 0.0_dp
     relt9 = 0.0_dp
 
-    If ( .not. allocated(iterate) ) Allocate (iterate(nzevolve))
-    If ( .not. allocated(eval_rates) ) Allocate (eval_rates(nzevolve))
-    If ( .not. allocated(rebuild) ) Allocate (rebuild(nzevolve))
+    If ( .not. allocated(iterate) ) Allocate (iterate(nzbatchmx))
+    If ( .not. allocated(eval_rates) ) Allocate (eval_rates(nzbatchmx))
+    If ( .not. allocated(rebuild) ) Allocate (rebuild(nzbatchmx))
     iterate = .false.
     eval_rates = .false.
     rebuild = .false.
 
-    !XDIR XENTER_DATA XASYNC(tid) &
+    !XDIR XENTER_DATA XASYNC(gpu_queue) &
     !XDIR XCOPYIN(inr,mykts,lzstep) &
     !XDIR XCOPYIN(iterate,eval_rates,rebuild,testc,testc2,testm,testn,toln) &
     !XDIR XCOPYIN(xtot,xtot_init,rdt,mult,yrhs,dy,reldy,t9rhs,dt9,relt9)
 
-  End Subroutine be_init
+    !XOMP end parallel
+
+    Return
+  End Subroutine be_initialize
+
+  Subroutine be_finalize
+    !-----------------------------------------------------------------------------------------------
+    ! This routine releases the device mappings and CPU workspace allocated by be_initialize.
+    !-----------------------------------------------------------------------------------------------
+    Use xnet_controls, Only: gpu_queue
+    Implicit None
+
+    !XOMP parallel default(shared)
+    If ( allocated(inr) ) Then
+      !XDIR XEXIT_DATA XASYNC(gpu_queue) &
+      !XDIR XDELETE(inr,mykts,lzstep) &
+      !XDIR XDELETE(iterate,eval_rates,rebuild,testc,testc2,testm,testn,toln) &
+      !XDIR XDELETE(xtot,xtot_init,rdt,mult,yrhs,dy,reldy,t9rhs,dt9,relt9)
+      !XDIR XWAIT(gpu_queue)
+    EndIf
+    Nullify(testn)
+    If ( allocated(inr) ) Deallocate (inr)
+    If ( allocated(mykts) ) Deallocate (mykts)
+    If ( allocated(lzstep) ) Deallocate (lzstep)
+    If ( allocated(testc) ) Deallocate (testc)
+    If ( allocated(testc2) ) Deallocate (testc2)
+    If ( allocated(testm) ) Deallocate (testm)
+    If ( allocated(toln) ) Deallocate (toln)
+    If ( allocated(xtot) ) Deallocate (xtot)
+    If ( allocated(xtot_init) ) Deallocate (xtot_init)
+    If ( allocated(rdt) ) Deallocate (rdt)
+    If ( allocated(mult) ) Deallocate (mult)
+    If ( allocated(yrhs) ) Deallocate (yrhs)
+    If ( allocated(dy) ) Deallocate (dy)
+    If ( allocated(reldy) ) Deallocate (reldy)
+    If ( allocated(t9rhs) ) Deallocate (t9rhs)
+    If ( allocated(dt9) ) Deallocate (dt9)
+    If ( allocated(relt9) ) Deallocate (relt9)
+    If ( allocated(iterate) ) Deallocate (iterate)
+    If ( allocated(eval_rates) ) Deallocate (eval_rates)
+    If ( allocated(rebuild) ) Deallocate (rebuild)
+
+    !XOMP end parallel
+
+    Return
+  End Subroutine be_finalize
 
 End Module xnet_integrate_be
