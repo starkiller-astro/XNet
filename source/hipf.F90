@@ -3,7 +3,9 @@
 ! This file contains the module defining Fortran interfaces for the HIP Runtime API
 !***************************************************************************************************
 
-module hipf
+#include "xnet_macros.fh"
+
+module xnet_hipf
   !-------------------------------------------------------------------------------------------------
   ! Interface to hip Runtime API
   !-------------------------------------------------------------------------------------------------
@@ -17,13 +19,16 @@ module hipf
     rocsolverCheck
   use hipfort, only: &
     hipGetDeviceCount, &
+    hipGetDevice, &
     hipSetDevice, &
     hipStreamCreate, &
+    hipStreamCreateWithFlags, &
+    hipStreamNonBlocking, &
     hipStreamDestroy, &
     hipStreamSynchronize, &
     hipDeviceSynchronize
 
-  type(c_ptr), target :: stream
-  !$omp threadprivate(stream)
+  type(c_ptr), target :: stream = c_null_ptr
+  !XOMP threadprivate(stream)
 
-end module hipf
+end module xnet_hipf

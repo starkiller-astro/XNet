@@ -1,3 +1,9 @@
+!***************************************************************************************************
+! xnet_nse.F90
+!***************************************************************************************************
+
+#include "xnet_macros.fh"
+
 Module xnet_nse
   !-------------------------------------------------------------------------------------------------
   ! Fast, thread-safe solver for composition in nuclear statistical equilibrium (NSE). Solution is
@@ -42,32 +48,32 @@ Module xnet_nse
   Real(dp), Allocatable, Public :: unse(:) ! Chemical potentials for each species
   Real(dp), Allocatable, Public :: xnse(:) ! Mass fractions
   Real(dp), Allocatable, Public :: ynse(:) ! Molar fractions
-  !$omp threadprivate(xnse,ynse,unse)
+  !XOMP threadprivate(xnse,ynse,unse)
 
   ! Other NSE state variables
   Real(dp) :: rhonse, t9nse, yense
   Real(dp), Allocatable :: mm52(:), ggnse(:)
-  !$omp threadprivate(rhonse,t9nse,yense,ggnse)
+  !XOMP threadprivate(rhonse,t9nse,yense,ggnse)
 
   ! These contain the solution vector and Jacobian of the NSE linear system
   Real(dp) :: fvec(2), fjac(2,2)
-  !$omp threadprivate(fvec,fjac)
+  !XOMP threadprivate(fvec,fjac)
 
   ! Scaling variables
   Real(dp) :: typu(2), typfvec(2)
   Real(dp) :: scaleu(2), scalefvec(2)
-  !$omp threadprivate(typu,typfvec,scaleu,scalefvec)
+  !XOMP threadprivate(typu,typfvec,scaleu,scalefvec)
 
   ! Counters
   Integer, Public :: knrtot(3)
   Integer :: knr(3)
   Logical :: use_CP98
-  !$omp threadprivate(knrtot,knr,use_CP98)
+  !XOMP threadprivate(knrtot,knr,use_CP98)
 
   ! Screening variables
   Integer, Allocatable :: intz(:)
   Real(dp), Allocatable :: hnse(:)
-  !$omp threadprivate(hnse)
+  !XOMP threadprivate(hnse)
 
   ! Network indices for some characteristic nuclei
   Integer, Public :: i_nn, i_pp, i_he4, i_si28, i_ni56
@@ -79,9 +85,9 @@ Module xnet_nse
   Integer :: ife_min, ife_max              ! min/max Z/A (common Fe/Ni isotopes)
   Integer :: iye_fe, iye_fe_l, iye_fe_u    ! closest Z/A to Ye from above and below (common Fe/Ni isotopes)
   Real(dp) :: zatst, za_min, za_max
-  !$omp threadprivate(iye_za,iye_za_l,iye_za_u,iye_hvy,iye_hvy_l,iye_hvy_u,iye_fe,iye_fe_l,iye_fe_u,zatst)
+  !XOMP threadprivate(iye_za,iye_za_l,iye_za_u,iye_hvy,iye_hvy_l,iye_hvy_u,iye_fe,iye_fe_l,iye_fe_u,zatst)
 
-  Public :: nse_initialize, nse_solve
+  Public :: nse_initialize, nse_solve, nse_finalize
 
 Contains
 
@@ -152,7 +158,7 @@ Contains
     timer_nse = timer_nse - start_timer
     timer_nseinit = timer_nseinit - start_timer
 
-    !$omp parallel default(shared)
+    !XOMP parallel default(shared)
     ! Allocate NSE composition arrays
     Allocate (xnse(ny),ynse(ny),unse(ny))
     ! Allocate NSE partition function array
@@ -165,7 +171,7 @@ Contains
     typfvec(:) = (/ 1.0_dp, 1.0_dp /)
     scaleu(:)    = 1.0_dp / typu(:)
     scalefvec(:) = 1.0_dp / typfvec(:)
-    !$omp end parallel
+    !XOMP end parallel
 
     ! Pre-calculate m_i^{5/2}, which is used throughout the solver
     Allocate (mm52(ny))
@@ -184,12 +190,18 @@ Contains
     ! Find min/max Z/A in network (A>1)
     iza_min = minloc( zz(:)/aa(:), 1, mask = ia(:) > 1 )
     iza_max = maxloc( zz(:)/aa(:), 1, mask = ia(:) > 1 )
+    ! A network containing only free nucleons still supplies valid guess species.
+    If ( iza_min == 0 ) iza_min = minloc( zz(:)/aa(:), 1 )
+    If ( iza_max == 0 ) iza_max = maxloc( zz(:)/aa(:), 1 )
     za_min = zz(iza_min)/aa(iza_min)
     za_max = zz(iza_max)/aa(iza_max)
 
     ! Find min/max Z/A for Z>=20 nuclei
     ihvy_min = minloc( zz(:)/aa(:), 1, mask = iz(:) >= 20 )
     ihvy_max = ny + 1 - maxloc( zz(ny:1:-1)/aa(ny:1:-1), 1, mask = iz(ny:1:-1) >= 20 )
+
+    If ( ihvy_min == 0 ) ihvy_min = iza_min
+    If ( ihvy_max > ny ) ihvy_max = iza_max
 
     ! Find min/max Z/A for common Fe/Ni nuclei
     ife_min = minloc( zz(:)/aa(:), 1, ( iz(:) == 26 .or. iz(:) == 28 ) .and. &
@@ -198,6 +210,9 @@ Contains
     ife_max = ny + 1 - maxloc( zz(ny:1:-1)/aa(ny:1:-1), 1, ( iz(ny:1:-1) == 26 .or. iz(ny:1:-1) == 28) .and. &
       &                                                    ( ia(ny:1:-1) == 52 .or. ia(ny:1:-1) == 54 .or. &
       &                                                      ia(ny:1:-1) == 56 .or. ia(ny:1:-1) == 58) )
+
+    If ( ife_min == 0 ) ife_min = ihvy_min
+    If ( ife_max > ny ) ife_max = ihvy_max
 
     i_nn = 0 ; i_pp = 0 ; i_he4 = 0 ; i_si28 = 0 ; i_ni56 = 0
     Do i = 1, ny
@@ -208,23 +223,25 @@ Contains
       If ( iz(i) == 28 .and. ia(i) == 56 ) i_ni56 = i
     EndDo
     If ( i_nn == 0 ) Then
-      Write(lun_stdout,'(2(a,a5))') 'Could not find ','n','; setting i_nn to min Z/A: ',nname(iza_min)
+      If ( idiag >= 0 ) Write(lun_stdout,'(2(a,a5))') 'Could not find ','n','; setting i_nn to min Z/A: ',nname(iza_min)
       i_nn = iza_min
     EndIf
     If ( i_pp == 0 ) Then
-      Write(lun_stdout,'(2(a,a5))') 'Could not find ','p','; setting i_pp to max Z/A: ',nname(iza_max)
+      If ( idiag >= 0 ) Write(lun_stdout,'(2(a,a5))') 'Could not find ','p','; setting i_pp to max Z/A: ',nname(iza_max)
       i_pp = iza_max
     EndIf
+    ! These public diagnostic indices must be valid before Ye is known. The guess
+    ! routine selects a species near the current Ye when He4 or Si28 is absent.
     If ( i_he4 == 0 ) Then
-      Write(lun_stdout,'(2(a,a5))') 'Could not find ','he4','; setting i_he4 to closest Z/A to Ye: ',nname(iye_za)
-      i_he4 = iye_za
+      If ( idiag >= 0 ) Write(lun_stdout,'(2(a,a5))') 'Could not find ','he4','; setting i_he4 to max B/A: ',nname(ibe)
+      i_he4 = ibe
     EndIf
     If ( i_si28 == 0 ) Then
-      Write(lun_stdout,'(2(a,a5))') 'Could not find ','si28','; setting i_si28 to closest heavy Z/A to Ye: ',nname(iye_hvy)
-      i_si28 = iye_hvy
+      If ( idiag >= 0 ) Write(lun_stdout,'(2(a,a5))') 'Could not find ','si28','; setting i_si28 to max B/A: ',nname(ibe)
+      i_si28 = ibe
     EndIf
     If ( i_ni56 == 0 ) Then
-      Write(lun_stdout,'(2(a,a5))') 'Could not find ','ni56','; setting i_ni56 to max B/A: ',nname(ibe)
+      If ( idiag >= 0 ) Write(lun_stdout,'(2(a,a5))') 'Could not find ','ni56','; setting i_ni56 to max B/A: ',nname(ibe)
       i_ni56 = ibe
     EndIf
 
@@ -234,6 +251,26 @@ Contains
 
     Return
   End Subroutine nse_initialize
+
+  Subroutine nse_finalize
+    !-----------------------------------------------------------------------------------------------
+    ! This routine releases the arrays allocated by nse_initialize.
+    !-----------------------------------------------------------------------------------------------
+    Implicit None
+
+    !XOMP parallel default(shared)
+    If ( allocated(xnse) ) Deallocate (xnse)
+    If ( allocated(ynse) ) Deallocate (ynse)
+    If ( allocated(unse) ) Deallocate (unse)
+    If ( allocated(ggnse) ) Deallocate (ggnse)
+    If ( allocated(hnse) ) Deallocate (hnse)
+    !XOMP end parallel
+
+    If ( allocated(mm52) ) Deallocate (mm52)
+    If ( allocated(intz) ) Deallocate (intz)
+
+    Return
+  End Subroutine nse_finalize
 
   Subroutine nse_inuc
     !-----------------------------------------------------------------------------------------------
@@ -278,6 +315,11 @@ Contains
     If ( iye_hvy_l < 1 ) Then
       iye_hvy_l = ihvy_min
     EndIf
+    ! Without heavy nuclei, use the available species selected for this Ye.
+    If ( .Not. any(iz(:) >= 20) ) Then
+      iye_hvy_l = iye_za_l
+      iye_hvy_u = iye_za_u
+    EndIf
     zatst = zz(iye_hvy_l)/aa(iye_hvy_l)
     If ( abs(zatst - yense) < abs(zz(iye_hvy_u)/aa(iye_hvy_u) - yense) ) Then
       iye_hvy = iye_hvy_l
@@ -301,6 +343,11 @@ Contains
     &                           ia(:) == 56 .or. ia(:) == 58 ) )
     If ( iye_fe_l < 1 ) Then
       iye_fe_l = ihvy_min
+    EndIf
+    If ( .Not. any((iz(:) == 26 .OR. iz(:) == 28) .AND. &
+      & (ia(:) == 52 .OR. ia(:) == 54 .OR. ia(:) == 56 .OR. ia(:) == 58)) ) Then
+      iye_fe_l = iye_hvy_l
+      iye_fe_u = iye_hvy_u
     EndIf
     zatst = zz(iye_fe_l)/aa(iye_fe_l)
     If ( abs(zatst - yense) < abs(zz(iye_fe_u)/aa(iye_fe_u) - yense) ) Then
@@ -380,7 +427,7 @@ Contains
     info0 = info
     uvec0(:) = uvec(:)
 
-    ! Now use XNet's screening to match network
+    ! Now use XNet screening to match the network
     If ( iscrn > 0 ) Then
       use_CP98 = .false.
       If ( info0 > 0 ) Then
@@ -541,7 +588,14 @@ Contains
     Real(dp), Parameter :: xmax = 1.0_dp, xmin = 0.0_dp
     Real(dp) :: bkt, c1, c2, det, lhs(2,2), rhs(2)
     Real(dp) :: za_ye(2)
-    Integer :: i, ii, iye(2)
+    Integer :: i, ii, iye(2), ihe4_guess, isi28_guess
+
+    ! Missing reference nuclei use the closest available species for this query,
+    ! rather than the initialization-time diagnostic placeholders.
+    ihe4_guess = i_he4
+    If ( iz(i_he4) /= 2 .OR. ia(i_he4) /= 4 ) ihe4_guess = iye_za
+    isi28_guess = i_si28
+    If ( iz(i_si28) /= 14 .OR. ia(i_si28) /= 28 ) isi28_guess = iye_hvy
 
     If ( present(uvec_in) ) Then
       uvec(:) = uvec_in(:)
@@ -598,7 +652,7 @@ Contains
         iye(1) = i_ni56
         iye(2) = iye_fe_l
       ElseIf ( iguess == 3 ) Then
-        iye(1) = i_he4
+        iye(1) = ihe4_guess
         iye(2) = iye_fe_l
       ElseIf ( iguess == 4 ) Then
         iye(:) = i_ni56
@@ -618,7 +672,7 @@ Contains
       ElseIf ( iguess == 2 ) Then
         iye(:) = i_ni56
       ElseIf ( iguess == 3 ) Then
-        iye(1) = i_he4
+        iye(1) = ihe4_guess
         iye(2) = i_pp
       ElseIf ( iguess == 4 ) Then
         iye(1) = i_ni56
@@ -642,9 +696,9 @@ Contains
       ElseIf ( iguess == 4 ) Then
         iye(:) = iye_hvy_u
       ElseIf ( iguess == 5 ) Then
-        iye(:) = i_si28
+        iye(:) = isi28_guess
       ElseIf ( iguess == 6 ) Then
-        iye(:) = i_he4
+        iye(:) = ihe4_guess
       Else
         iye(1) = i_nn
         iye(2) = i_pp
@@ -1222,7 +1276,7 @@ Contains
     ! This routine calculates screening factors (i.e. Coulomb corrections) for NSE in a manner that
     ! is consistent with XNet reaction network screening calculation.
     !-----------------------------------------------------------------------------------------------
-    Use xnet_eos, Only: eos_interface, eos_screen
+    Use xnet_eos, Only: eos_update, eos_screen
     Implicit None
 
     ! Local variables
@@ -1255,7 +1309,7 @@ Contains
       xext = 0.0
       aext = 1.0
       zext = 0.0
-      call eos_interface(t9nse,rhonse,ynse,ztot,cv,etae,detaedt9,xext,aext,zext)
+      call eos_update(t9nse,rhonse,ynse,ztot,cv,etae,detaedt9,xext,aext,zext)
       Call eos_screen(t9nse,rhonse,ynse,etae,detaedt9,ztilde,zinter,lambda0,gammae,dztildedt9, &
         xext,aext,zext)
 

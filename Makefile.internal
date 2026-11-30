@@ -23,6 +23,8 @@ endif
 # Define compiler specific variables
 #-------------------------------------------------------------------------------
 
+XNET_CONTROLS_FFLAGS =
+
 ifeq ($(PE_ENV),INTEL)
 
     ifneq ($(FC),ftn)
@@ -148,7 +150,7 @@ else ifeq ($(PE_ENV),GNU)
     ifeq ($(OPENMP_MODE),ON)
         OPENMP    = -fopenmp
     else
-        OPENMP    = -lgomp
+        OPENMP    =
     endif
     ifeq ($(OPENACC_MODE),ON)
         OPENACC   = -fopenacc
@@ -163,6 +165,9 @@ else ifeq ($(PE_ENV),GNU)
 
     F77FLAGS      = -cpp -fdefault-real-8 -fdefault-double-8 -fimplicit-none -fallow-argument-mismatch -Wno-compare-reals
     F90FLAGS      = -cpp -fdefault-real-8 -fdefault-double-8 -fimplicit-none -fallow-argument-mismatch -ffree-line-length-none
+
+    # -Ofast otherwise permits the compiler to assume that every real value is finite.
+    XNET_CONTROLS_FFLAGS = -fno-finite-math-only
 
     # Linker flags
     OPT_LDFLAGS   =
@@ -371,4 +376,10 @@ SOLVER_LIBS    = $($(MATRIX_SOLVER)_LIBS)
 ## Define compiler flags
 FLAGS     = $($(CMODE)_FLAGS) $(EXTRA_FLAGS)
 FFLAGS   += $(FLAGS) $($(CMODE)_FFLAGS) $(OPENMP)
+# Host regions and thread-private state are independent of target offload flags.
+# Keep the preprocessing definition when callers replace flags, without
+# overriding FFLAGS: accelerator providers append their compiler options later.
+ifeq ($(OPENMP_MODE),ON)
+override F90FLAGS += -DXNET_OMP
+endif
 LDFLAGS  += $(FLAGS) $($(CMODE)_LDFLAGS) $(OPENMP)

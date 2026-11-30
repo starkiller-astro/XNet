@@ -3,7 +3,9 @@
 ! This file contains the module defining Fortran interfaces for the rocSOLVER library
 !***************************************************************************************************
 
-module rocsolverf
+#include "xnet_macros.fh"
+
+module xnet_rocsolverf
   !-------------------------------------------------------------------------------------------------
   ! Interface to rocSOLVER routines
   !-------------------------------------------------------------------------------------------------
@@ -14,7 +16,7 @@ module rocsolverf
     rocsolver_dgetrf_batched, &
     rocsolver_dgetrs_batched
 
-  type(c_ptr) :: rocsolver_handle
-  !$omp threadprivate(rocsolver_handle)
+  type(c_ptr) :: rocsolver_handle = c_null_ptr
+  !XOMP threadprivate(rocsolver_handle)
 
-end module rocsolverf
+end module xnet_rocsolverf

@@ -15,11 +15,33 @@ max(abs(matmul(A,x)-b)) <= 1e-12 * (1 + max(abs(b)))
 for two distinct right-hand sides and two zones. The runner also requires the
 tracked solver controls to work, a controlled real-solver error to reach the
 solver implementation's production fatal-status path, and a `1e-11` controlled result
-perturbation to fail the residual check. MA48 uses a singular matrix for the
+perturbation to fail the residual check. NaN and positive/negative infinity
+result mutations must fail with a nonfinite-result diagnostic. The checker
+inspects binary64 exponent bits in every matrix, right-hand-side, expected
+solution and returned solution before arithmetic, including under `-Ofast`.
+MA48 uses a singular matrix for the
 status probe. oneMKL uses its matrix checker with a controlled invalid CRS
 column index because its default pivot perturbation accepts a numerically zero
 matrix. The result perturbation is applied only to the test's observed result
 after the real solver returns.
+
+The component fixture also finalizes and reinitializes the production Jacobian
+module, repeats the known-system solve, and checks that every Fortran allocation
+is released. PARDISO cleanup uses `phase = -1` before releasing XNet's arrays:
+once per worker handle in standalone PARDISO, and once per used batch-slot
+handle in oneMKL. See the [oneMKL Fortran reference](https://www.intel.com/content/www/us/en/docs/onemkl/developer-reference-fortran/2023-0/pardiso.html)
+and the [standalone PARDISO manual](https://pardiso-project.org/manual/manual.pdf).
+
+The following separate target tests one-, two- and four-worker cleanup with solver
+doubles, including MA48 private factors and resize temporaries, distinct PARDISO
+handles, repeated cleanup and unused/reinitialized storage:
+
+```bash
+make -C test/unit CMODE=DEBUG -j sparse-lifecycle-openmp-test
+```
+
+This target tests XNet's ownership and release calls. It does not qualify the
+real libraries, their threading behavior or their numerical results.
 
 The complete-executable check builds dense and sparse executables from one Git
 revision, runs the existing six-zone `heat_sn160` self-heating case in separate
@@ -82,6 +104,13 @@ source /path/to/oneapi/setvars.sh
 
 make -C test/unit clean real-pardiso-mkl-test LAPACK_VER=MKL
 
+# Separate real-library fixed-worker known systems and lifecycle checks.
+# Use a fresh BUILD_DIR for each configuration, rather than cleaning a live build.
+make -C test/unit BUILD_DIR=build/mkl-omp-opt LAPACK_VER=MKL \
+  -j real-pardiso-mkl-openmp-test
+make -C test/unit BUILD_DIR=build/mkl-omp-debug CMODE=DEBUG LAPACK_VER=MKL \
+  -j real-pardiso-mkl-openmp-test
+
 make BUILD_NAME=pardiso-mkl-dense MATRIX_SOLVER=dense LAPACK_VER=MKL -j xnet
 make BUILD_NAME=pardiso-mkl-sparse MATRIX_SOLVER=PARDISO_MKL LAPACK_VER=MKL -j xnet
 
@@ -97,6 +126,16 @@ python3 test/qualification/sparse_backends/compare_heat_sn160.py \
 `$MKLROOT/bin/mkl_link_tool` location. Record the emitted compile/link lines so
 the selected interface, sequential threading layer, and library version remain
 reviewable.
+
+The OpenMP component target runs base and self-heating known systems with
+`OMP_NUM_THREADS=1,2,4`, dynamic teams disabled, and `MKL_NUM_THREADS=1`.
+Every worker has two slots; each slot has a distinct matrix and corresponding
+right-hand side and solution. It checks
+initial CRS copies, disjoint index storage, mutation isolation, the residual
+bound above after initial solve, refactorization and factor reuse, restored
+CRS contents after calls, and repeated finalization/reinitialization. The real
+path uses real handles and links no solver doubles. Its existence does not
+qualify threaded oneMKL; record actual results and limitations separately.
 
 ## Standalone PARDISO support
 

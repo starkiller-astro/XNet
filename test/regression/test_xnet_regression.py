@@ -6,6 +6,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import signal
 import subprocess
 import sys
@@ -739,14 +740,14 @@ def test_nonexact_scalar_boundary_covers_only_binary_subtraction_roundoff() -> N
     state = _state_from_reference(reference, 3)
     zone_reference = replace(reference, expected_zones=(3,))
     policy = reference.fields[3]["electron_fraction"]
-    last_passing = float.fromhex("0x1.ff4369364f727p-2")
+    last_passing = float.fromhex("0x1.ff43840e420d2p-2")
     first_failing = math.nextafter(last_passing, math.inf)
 
     # The decimal 1e-7 boundary is not exactly representable as a binary
     # subtraction.  Pin the adjacent binary floats so any larger decimal
     # guard, including 1e-13, moves this boundary and fails the test.
-    assert last_passing.hex() == "0x1.ff4369364f727p-2"
-    assert first_failing.hex() == "0x1.ff4369364f728p-2"
+    assert last_passing.hex() == "0x1.ff43840e420d2p-2"
+    assert first_failing.hex() == "0x1.ff43840e420d3p-2"
     assert abs(last_passing - policy.value) > policy.atol
     compare_final_states(
         (replace(state, electron_fraction=last_passing),), zone_reference
@@ -897,7 +898,7 @@ def test_num_obs_001_old_bounds_fail_and_revised_composition_bounds_pass() -> No
             mass_fractions.values()
         )
         if zone == 3:
-            state = replace(state, electron_fraction=0.49928059)
+            state = replace(state, electron_fraction=state.electron_fraction + 1.0e-7)
         observation = replace(state, mass_fractions=mass_fractions)
         printed_policy = bdf_reference.mass_fraction_printed_sum_tolerances[zone]  # type: ignore[index]
         assert abs(actual_sum - printed_policy.value) > 3.0e-7
@@ -1447,6 +1448,31 @@ def test_each_required_output_must_be_present_and_nonempty(
         )
 
 
+def test_implicit_fortran_output_is_rejected(tmp_path: Path) -> None:
+    executable = _make_executable(
+        tmp_path,
+        "\n".join(
+            (
+                "from pathlib import Path",
+                "Path('net_diag01').write_bytes(b'fresh')",
+                "Path('ev_fake_1').write_bytes(b'fresh')",
+                "Path('ts_fake_1').write_bytes(b'fresh')",
+                "Path('fort.-2').write_bytes(b'misdirected diagnostic')",
+            )
+        ),
+    )
+    work_directory = tmp_path / "work"
+    work_directory.mkdir()
+
+    with pytest.raises(ExecutionFailure, match="unexpected implicit Fortran output.*fort.-2"):
+        run_xnet(
+            executable,
+            _fake_case(tmp_path),
+            work_directory,
+            timeout_seconds=2.0,
+        )
+
+
 def test_nonempty_work_directory_is_a_setup_failure(tmp_path: Path) -> None:
     work_directory = tmp_path / "work"
     work_directory.mkdir()
@@ -1608,26 +1634,11 @@ def test_bdf_sn160_definition_reuses_isolated_sn160_staging(
     )
 
 
-def test_bdf_control_is_the_normalized_legacy_id_54_concatenation() -> None:
-    settings = (REPOSITORY_ROOT / "test/test_settings_bdf").read_text(
-        encoding="utf-8"
-    )
-    setup = (REPOSITORY_ROOT / "test/Test_Problems/setup_bdf_sn160").read_text(
-        encoding="utf-8"
-    )
-    normalized = "\n".join(
-        line.rstrip() for line in (settings + setup).splitlines()
-    ) + "\n"
-    normalized = normalized.replace("Test_Results/", "")
-    normalized = normalized.replace("Test_Problems/", "")
-    normalized = normalized.replace(
-        "4         Blocking size for zone loop",
-        "1         Blocking size for zone loop",
-    )
-
-    assert bdf_sn160_case(REPOSITORY_ROOT).control.read_text(
-        encoding="utf-8"
-    ) == normalized
+def test_bdf_runtime_configuration_selects_bdf_and_preserves_batching() -> None:
+    configuration = bdf_sn160_case(REPOSITORY_ROOT).control.read_text(encoding="utf-8")
+    assert "&xnet_controls" in configuration
+    assert re.search(r"(?m)^\s*isolv\s*=\s*3\s*,?\s*$", configuration)
+    assert re.search(r"(?m)^\s*nzbatchmx\s*=\s*1\s*,?\s*$", configuration)
 
 
 def test_bdf_reference_records_end_steps_and_all_solver_counter_fields() -> None:
@@ -1695,7 +1706,7 @@ def test_bdf_reference_rejects_missing_required_metadata(
 def test_bdf_run_rejects_stale_input_hash_before_execution(tmp_path: Path) -> None:
     case = bdf_sn160_case(REPOSITORY_ROOT)
     document = json.loads(case.reference.read_text(encoding="utf-8"))
-    control_label = "test/regression/cases/bdf_sn160/control"
+    control_label = "test/regression/cases/bdf_sn160/controls.nml"
     document["input_sha256"][control_label] = "0" * 64
     reference_path = tmp_path / "stale-input-hash.json"
     reference_path.write_text(json.dumps(document), encoding="utf-8")
@@ -2141,17 +2152,37 @@ def test_batch_alpha_stages_nested_prefix_inputs(tmp_path: Path) -> None:
         assert staged.resolve() == item.source.resolve()
 
 
-def test_batch_alpha_control_is_the_normalized_legacy_id_61_concatenation() -> None:
-    settings = (REPOSITORY_ROOT / "test/test_settings_batch").read_text(
-        encoding="utf-8"
+def test_batch_alpha_runtime_configuration_preserves_batched_input() -> None:
+    configuration = batch_alpha_case(REPOSITORY_ROOT).control.read_text(encoding="utf-8")
+    assert "&xnet_controls" in configuration
+    assert re.search(r"(?m)^\s*nzone\s*=\s*16\s*,?\s*$", configuration)
+    assert re.search(r"(?m)^\s*nzbatchmx\s*=\s*4\s*,?\s*$", configuration)
+
+
+def test_batch_alpha_hosted_last_digit_allowance_is_bounded() -> None:
+    reference = load_reference(batch_alpha_case(REPOSITORY_ROOT).reference)
+    state = _state_from_reference(reference, 2)
+    hosted_mass_fractions = dict(state.mass_fractions)
+    hosted_mass_fractions["ne20"] = 7.7185062e-6
+    hosted_state = replace(state, mass_fractions=hosted_mass_fractions)
+    assert abs(hosted_mass_fractions["ne20"] - state.mass_fractions["ne20"]) == pytest.approx(
+        1.0e-13, abs=1.0e-20
     )
-    setup = (REPOSITORY_ROOT / "test/Test_Problems/setup_batch_alpha").read_text(
-        encoding="utf-8"
+    compare_final_states(
+        (hosted_state,), replace(reference, expected_zones=(2,))
     )
-    normalized = "\n".join(line.rstrip() for line in (settings + setup).splitlines()) + "\n"
-    assert batch_alpha_case(REPOSITORY_ROOT).control.read_text(encoding="utf-8") == normalized.replace(
-        "Test_Results/", ""
-    )
+
+    excessive_mass_fractions = dict(hosted_mass_fractions)
+    excessive_mass_fractions["ne20"] = 7.7185061e-6
+    with pytest.raises(ComparisonFailure) as failure:
+        compare_final_states(
+            (replace(hosted_state, mass_fractions=excessive_mass_fractions),),
+            replace(reference, expected_zones=(2,)),
+        )
+    diagnostics = str(failure.value)
+    assert "L1" in diagnostics
+    assert "L-infinity" in diagnostics
+    assert "printed mass-fraction sum" in diagnostics
 
 
 @pytest.mark.parametrize(
@@ -2186,7 +2217,7 @@ def test_batch_alpha_staging_rejects_missing_or_unsafe_inputs(
 
 def test_missing_case_input_is_a_setup_failure(tmp_path: Path) -> None:
     case = replace(tnsn_alpha_case(REPOSITORY_ROOT), control=tmp_path / "missing-control")
-    with pytest.raises(SetupFailure, match="complete control input"):
+    with pytest.raises(SetupFailure, match="complete runtime configuration"):
         prepare_work_directory(case, tmp_path / "work")
 
 
@@ -2348,7 +2379,7 @@ def test_registered_num_obs_001_composition_observations_pass(
         bdf_states[state_index] = replace(
             state,
             electron_fraction=(
-                0.49928059
+                state.electron_fraction + 1.0e-7
                 if state.zone == 3
                 else state.electron_fraction
             ),

@@ -1,8 +1,10 @@
 !***************************************************************************************************
-! xnet_match.f90 10/18/17
+! xnet_match.F90 10/18/17
 ! This file containes the data structures and input routines for matching reactions which involve
 ! the same nuclei (forward and reverse reactions as well as reactions with multiple components).
 !***************************************************************************************************
+
+#include "xnet_macros.fh"
 
 Module xnet_match
   !-------------------------------------------------------------------------------------------------
@@ -19,7 +21,7 @@ Module xnet_match
 
 Contains
 
-  Subroutine read_match_data(data_dir)
+  Subroutine match_initialize(data_dir)
     !-----------------------------------------------------------------------------------------------
     ! This routine reads in the reaction matching data and allocates the necessary arrays.
     !-----------------------------------------------------------------------------------------------
@@ -71,11 +73,25 @@ Contains
     Call parallel_bcast(iwflx)
     Call parallel_bcast(descx)
 
-    !$omp parallel default(shared)
+    !XOMP parallel default(shared)
     If ( idiag >= 0 ) Write(lun_diag,*) 'Match',mflx
-    !$omp end parallel
+    !XOMP end parallel
 
     Return
-  End Subroutine read_match_data
+  End Subroutine match_initialize
+
+  Subroutine match_finalize
+    ! Release XNet-owned CPU allocations.
+    Implicit None
+    If ( Allocated(nflx) ) Deallocate (nflx)
+    If ( Allocated(iwflx) ) Deallocate (iwflx)
+    If ( Allocated(ifl1) ) Deallocate (ifl1)
+    If ( Allocated(ifl2) ) Deallocate (ifl2)
+    If ( Allocated(ifl3) ) Deallocate (ifl3)
+    If ( Allocated(ifl4) ) Deallocate (ifl4)
+    If ( Allocated(qflx) ) Deallocate (qflx)
+    If ( Allocated(descx) ) Deallocate (descx)
+    Return
+  End Subroutine match_finalize
 
 End Module xnet_match

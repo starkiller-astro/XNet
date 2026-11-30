@@ -1,5 +1,5 @@
 !***************************************************************************************************
-! jacobian_MA48.f90 10/18/17
+! xnet_jacobian_MA48.F90 10/18/17
 ! Sparse Jacobian interface for MA48
 !
 ! The routines in this file are used to replace the standard dense Jacobian and associated solver
@@ -18,6 +18,8 @@
 ! HSL(2013). A collection of Fortran codes for large scale scientific computation.
 !   http://www.hsl.rl.ac.uk
 !***************************************************************************************************
+
+#include "xnet_macros.fh"
 
 Module xnet_jacobian
   !-------------------------------------------------------------------------------------------------
@@ -50,29 +52,31 @@ Module xnet_jacobian
   Integer :: lia
   Integer :: icntl(20), info(20)
   Real(dp) :: cntl(10), rinfo(10), maxerr
-  !$omp threadprivate(vals,lia,jcn,irn,wB,wC,iwA,iwB,iwC,keep,info,rinfo,cntl,icntl)
+  !XOMP threadprivate(vals,lia,jcn,irn,wB,wC,iwA,iwB,iwC,keep,info,rinfo,cntl,icntl)
   Namelist /ma48_controls/ icntl, cntl, maxerr
 
   ! Temporary copies for reallocating
   Real(dp), Allocatable ::  vals0(:,:)
   Integer, Allocatable :: irn0(:,:), jcn0(:,:)
   Integer :: lia0
-  !$omp threadprivate(vals0,jcn0,irn0,lia0)
+  !XOMP threadprivate(vals0,jcn0,irn0,lia0)
 
   ! Some other solver parameters
   Logical, Parameter :: trans = .false. ! Flag for solving the transposed system
   Integer, Parameter :: kbksubmx = 3, kdecompmx = 5 ! Max loop counts
 
+  !XOMP threadprivate(dydotdy,tvals,jobA,jobB,jobC)
+
 Contains
 
-  Subroutine read_jacobian_data(data_dir)
+  Subroutine jacobian_initialize(data_dir)
     !-----------------------------------------------------------------------------------------------
     ! Reads in data necessary to use sparse solver and initializes the Jacobian data.
     !-----------------------------------------------------------------------------------------------
     Use nuclear_data, Only: ny
     Use reaction_data, Only: n10, n11, n20, n21, n22, n30, n31, n32, n33, &
       & n40, n41, n42, n43, n44, nan
-    Use xnet_controls, Only: idiag, iheat, lun_diag, nzevolve, zb_lo, zb_hi
+    Use xnet_controls, Only: idiag, iheat, lun_diag, nzbatchmx
     Use xnet_parallel, Only: parallel_bcast, parallel_IOProcessor
     Use xnet_sparse, Only: read_sparse_ind, sparse_data, sparse_ind_invalid, &
       & sparse_ind_open_error, sparse_ind_read_error
@@ -205,14 +209,10 @@ Contains
         icntl(5) = 256
       EndIf
 
-      ! MA48 suppresses native output for nonpositive unit numbers. XNet's NEWUNIT may be negative,
-      ! so use it only when positive; wrapper diagnostics continue to use lun_diag in either case.
+      ! Suppress native MA48 output by default. sparse_controls.nml may explicitly select output
+      ! units; wrapper diagnostics continue to use the per-thread lun_diag in either case.
       icntl(1) = 0
       icntl(2) = 0
-      If ( lun_diag > 0 ) Then
-        icntl(1) = lun_diag
-        icntl(2) = lun_diag
-      EndIf
 
       ! Override defaults with user-defined inputs
       Open(newunit=lun_solver, file="sparse_controls.nml", action='read', status='old', iostat=ierr)
@@ -225,25 +225,24 @@ Contains
     Call parallel_bcast(cntl)
     Call parallel_bcast(maxerr)
 
-    Allocate (dydotdy(nnz,nzevolve),tvals(nnz,nzevolve))
-    Allocate (jobA(nzevolve))
-    Allocate (jobB(nzevolve))
-    Allocate (jobC(nzevolve))
+    !XOMP parallel default(shared) copyin(cntl,icntl)
+    Allocate (dydotdy(nnz,nzbatchmx),tvals(nnz,nzbatchmx))
+    Allocate (jobA(nzbatchmx))
+    Allocate (jobB(nzbatchmx))
+    Allocate (jobC(nzbatchmx))
     jobA = 3
     jobB = 1
     jobC = 1
 
-    !$omp parallel default(shared) copyin(cntl,icntl)
-
     ! These are variables to be used by the MA48 solver
     lia = 8*nnz
-    Allocate (vals(lia,zb_lo:zb_hi),jcn(lia,zb_lo:zb_hi),irn(lia,zb_lo:zb_hi))
+    Allocate (vals(lia,nzbatchmx),jcn(lia,nzbatchmx),irn(lia,nzbatchmx))
     Allocate (wB(msize),wC(4*msize))
     Allocate (iwA(9*msize),iwB(4*msize),iwC(msize))
     If (icntl(8) == 0) Then
-      Allocate (keep(6*msize + 4*msize/icntl(6) + 7 - max(msize/icntl(6),1),zb_lo:zb_hi))
+      Allocate (keep(6*msize + 4*msize/icntl(6) + 7 - max(msize/icntl(6),1),nzbatchmx))
     Else
-      Allocate (keep(6*msize + 4*msize/icntl(6) + 7,zb_lo:zb_hi))
+      Allocate (keep(6*msize + 4*msize/icntl(6) + 7,nzbatchmx))
     EndIf
 
     ! Initialize work arrays
@@ -256,38 +255,84 @@ Contains
     iwB = 0
     iwC = 0
     keep = 0
-    !$omp end parallel
+    !XOMP end parallel
 
     Return
-  End Subroutine read_jacobian_data
+  End Subroutine jacobian_initialize
+
+  Subroutine jacobian_finalize
+    !-----------------------------------------------------------------------------------------------
+    ! MA48 keeps its factors in arrays supplied by XNet. Release the factors and work arrays
+    ! for each thread, then the shared Jacobian/layout arrays. Call outside parallel regions
+    ! with the same OpenMP team used by jacobian_initialize.
+    !-----------------------------------------------------------------------------------------------
+    Implicit None
+
+    !XOMP parallel default(shared)
+    If ( allocated(vals) ) Deallocate (vals)
+    If ( allocated(jcn) ) Deallocate (jcn)
+    If ( allocated(irn) ) Deallocate (irn)
+    If ( allocated(keep) ) Deallocate (keep)
+    If ( allocated(wB) ) Deallocate (wB)
+    If ( allocated(wC) ) Deallocate (wC)
+    If ( allocated(iwA) ) Deallocate (iwA)
+    If ( allocated(iwB) ) Deallocate (iwB)
+    If ( allocated(iwC) ) Deallocate (iwC)
+    If ( allocated(vals0) ) Deallocate (vals0)
+    If ( allocated(jcn0) ) Deallocate (jcn0)
+    If ( allocated(irn0) ) Deallocate (irn0)
+    If ( allocated(dydotdy) ) Deallocate (dydotdy)
+    If ( allocated(tvals) ) Deallocate (tvals)
+    If ( allocated(jobA) ) Deallocate (jobA)
+    If ( allocated(jobB) ) Deallocate (jobB)
+    If ( allocated(jobC) ) Deallocate (jobC)
+    !XOMP end parallel
+
+    If ( allocated(ridx) ) Deallocate (ridx)
+    If ( allocated(cidx) ) Deallocate (cidx)
+    If ( allocated(sident) ) Deallocate (sident)
+    If ( allocated(pb) ) Deallocate (pb)
+    If ( allocated(ns11) ) Deallocate (ns11)
+    If ( allocated(ns21) ) Deallocate (ns21)
+    If ( allocated(ns22) ) Deallocate (ns22)
+    If ( allocated(ns31) ) Deallocate (ns31)
+    If ( allocated(ns32) ) Deallocate (ns32)
+    If ( allocated(ns33) ) Deallocate (ns33)
+    If ( allocated(ns41) ) Deallocate (ns41)
+    If ( allocated(ns42) ) Deallocate (ns42)
+    If ( allocated(ns43) ) Deallocate (ns43)
+    If ( allocated(ns44) ) Deallocate (ns44)
+
+    Return
+  End Subroutine jacobian_finalize
 
   Subroutine jacobian_scale(diag,mult,mask_in)
     !-----------------------------------------------------------------------------------------------
     ! This augments a previously calculation Jacobian matrix by multiplying all elements by mult and
     ! adding diag to the diagonal elements.
     !-----------------------------------------------------------------------------------------------
-    Use xnet_controls, Only: zb_lo, zb_hi, lzactive
+    Use xnet_controls, Only: lzactive, nzbatchmx
     Use xnet_types, Only: dp
     Implicit None
 
     ! Input variables
-    Real(dp), Intent(in) :: diag(zb_lo:zb_hi), mult(zb_lo:zb_hi)
+    Real(dp), Intent(in) :: diag(nzbatchmx), mult(nzbatchmx)
 
     ! Optional variables
-    Logical, Optional, Target, Intent(in) :: mask_in(zb_lo:zb_hi)
+    Logical, Optional, Target, Intent(in) :: mask_in(nzbatchmx)
 
     ! Local variables
     Integer :: i, i0, izb
     Logical, Pointer :: mask(:)
 
     If ( present(mask_in) ) Then
-      mask(zb_lo:) => mask_in
+      mask => mask_in
     Else
-      mask(zb_lo:) => lzactive(zb_lo:zb_hi)
+      mask => lzactive
     EndIf
     If ( .not. any(mask) ) Return
 
-    Do izb = zb_lo, zb_hi
+    Do izb = 1, nzbatchmx
       If ( mask(izb) ) Then
         tvals(:,izb) = mult(izb) * dydotdy(:,izb) + diag(izb) * sident
       EndIf
@@ -306,14 +351,14 @@ Contains
       & n22, n31, n32, n33, n41, n42, n43, n44, dcsect1dt9, dcsect2dt9, dcsect3dt9, dcsect4dt9, nan
     Use xnet_abundances, Only: yt
     Use xnet_conditions, Only: cv
-    Use xnet_controls, Only: iheat, idiag, ktot, lun_diag, szbatch, zb_lo, zb_hi, lzactive
+    Use xnet_controls, Only: iheat, idiag, ktot, lun_diag, szbatch, lzactive, nzbatchmx
     Use xnet_timers, Only: xnet_wtime, start_timer, stop_timer, timer_jacob
     Use xnet_types, Only: dp
     Implicit None
 
     ! Optional variables
-    Real(dp), Optional, Intent(in) :: diag_in(zb_lo:zb_hi), mult_in(zb_lo:zb_hi)
-    Logical, Optional, Target, Intent(in) :: mask_in(zb_lo:zb_hi)
+    Real(dp), Optional, Intent(in) :: diag_in(nzbatchmx), mult_in(nzbatchmx)
+    Logical, Optional, Target, Intent(in) :: mask_in(nzbatchmx)
 
     ! Local variables
     Integer :: i, j, i0, j1, izb, izone
@@ -323,13 +368,13 @@ Contains
     Real(dp) :: s1, s2, s3, s4, r1, r2, r3, r4
     Real(dp) :: y11, y21, y22, y31, y32, y33, y41, y42, y43, y44
     Real(dp) :: dt9dotdy(ny), dr1dt9, dr2dt9, dr3dt9, dr4dt9
-    Real(dp) :: diag(zb_lo:zb_hi), mult(zb_lo:zb_hi)
+    Real(dp) :: diag(nzbatchmx), mult(nzbatchmx)
     Logical, Pointer :: mask(:)
 
     If ( present(mask_in) ) Then
-      mask(zb_lo:) => mask_in
+      mask => mask_in
     Else
-      mask(zb_lo:) => lzactive(zb_lo:zb_hi)
+      mask => lzactive
     EndIf
     If ( .not. any(mask) ) Return
 
@@ -337,7 +382,7 @@ Contains
     timer_jacob = timer_jacob - start_timer
 
     ! Build the Jacobian
-    Do izb = zb_lo, zb_hi
+    Do izb = 1, nzbatchmx
       If ( mask(izb) ) THen
         dydotdy(:,izb) = 0.0
         Do j1 = 1, nan(1)
@@ -394,7 +439,7 @@ Contains
     EndDo
 
     If ( iheat > 0 ) Then
-      Do izb = zb_lo, zb_hi
+      Do izb = 1, nzbatchmx
         If ( mask(izb) ) THen
           Do i0 = 1, ny
             la1 = la(1,i0)
@@ -477,16 +522,16 @@ Contains
     Call jacobian_scale(diag,mult,mask_in = mask_in)
 
     If ( idiag >= 6 ) Then
-      Do izb = zb_lo, zb_hi
+      Do izb = 1, nzbatchmx
         If ( mask(izb) ) THen
-          izone = izb + szbatch - zb_lo
+          izone = szbatch + izb - 1
           Write(lun_diag,"(a9,i5,2es14.7)") 'JAC_BUILD',izone,diag(izb),mult(izb)
           Write(lun_diag,"(14es9.1)") (tvals(i,izb),i=1,nnz)
         EndIf
       EndDo
     EndIf
 
-    Do izb = zb_lo, zb_hi
+    Do izb = 1, nzbatchmx
       If ( mask(izb) ) Then
         ktot(3,izb) = ktot(3,izb) + 1
       EndIf
@@ -503,30 +548,30 @@ Contains
     ! This routine solves the system of equations composed of the Jacobian and RHS vector.
     !-----------------------------------------------------------------------------------------------
     Use nuclear_data, Only: ny
-    Use xnet_controls, Only: idiag, iheat, lun_diag, szbatch, zb_lo, zb_hi, lzactive
+    Use xnet_controls, Only: idiag, iheat, lun_diag, szbatch, lzactive, nzbatchmx
     Use xnet_types, Only: dp
     Implicit None
 
     ! Input variables
     Integer, Intent(in) :: kstep
-    Real(dp), Intent(in) :: yrhs(ny,zb_lo:zb_hi)
-    Real(dp), Intent(in) :: t9rhs(zb_lo:zb_hi)
+    Real(dp), Intent(in) :: yrhs(ny,nzbatchmx)
+    Real(dp), Intent(in) :: t9rhs(nzbatchmx)
 
     ! Optional variables
-    Logical, Optional, Target, Intent(in) :: mask_in(zb_lo:zb_hi)
+    Logical, Optional, Target, Intent(in) :: mask_in(nzbatchmx)
 
     ! Output variables
-    Real(dp), Intent(out) :: dy(ny,zb_lo:zb_hi)
-    Real(dp), Intent(out) :: dt9(zb_lo:zb_hi)
+    Real(dp), Intent(out) :: dy(ny,nzbatchmx)
+    Real(dp), Intent(out) :: dt9(nzbatchmx)
 
     ! Local variables
     Integer :: i, izb, izone
     Logical, Pointer :: mask(:)
 
     If ( present(mask_in) ) Then
-      mask(zb_lo:) => mask_in
+      mask => mask_in
     Else
-      mask(zb_lo:) => lzactive(zb_lo:zb_hi)
+      mask => lzactive
     EndIf
     If ( .not. any(mask) ) Return
 
@@ -534,9 +579,9 @@ Contains
     Call jacobian_bksub(kstep,yrhs,dy,t9rhs,dt9,mask_in = mask_in)
 
     If ( idiag >= 5 ) Then
-      Do izb = zb_lo, zb_hi
+      Do izb = 1, nzbatchmx
         If ( mask(izb) ) Then
-          izone = izb + szbatch - zb_lo
+          izone = szbatch + izb - 1
           Write(lun_diag,"(a)") 'JAC_SOLVE', izone
           Write(lun_diag,"(14es10.3)") (dy(i,izb),i=1,ny)
           If ( iheat > 0 ) Write(lun_diag,"(es10.3)") dt9(izb)
@@ -551,7 +596,7 @@ Contains
     !-----------------------------------------------------------------------------------------------
     ! This routine performs the LU matrix decomposition for the Jacobian.
     !-----------------------------------------------------------------------------------------------
-    Use xnet_controls, Only: lun_diag, zb_lo, zb_hi, lzactive
+    Use xnet_controls, Only: lun_diag, lzactive, nzbatchmx
     Use xnet_timers, Only: xnet_wtime, start_timer, stop_timer, timer_solve, timer_decmp
     Use xnet_types, Only: dp
     Use xnet_util, Only: xnet_terminate
@@ -561,16 +606,16 @@ Contains
     Integer, Intent(in) :: kstep
 
     ! Optional variables
-    Logical, Optional, Target, Intent(in) :: mask_in(zb_lo:zb_hi)
+    Logical, Optional, Target, Intent(in) :: mask_in(nzbatchmx)
 
     ! Local variables
     Integer :: i, izb, izone, j, kdecomp, jdecomp
     Logical, Pointer :: mask(:)
 
     If ( present(mask_in) ) Then
-      mask(zb_lo:) => mask_in
+      mask => mask_in
     Else
-      mask(zb_lo:) => lzactive(zb_lo:zb_hi)
+      mask => lzactive
     EndIf
     If ( .not. any(mask) ) Return
 
@@ -578,7 +623,7 @@ Contains
     timer_solve = timer_solve - start_timer
     timer_decmp = timer_decmp - start_timer
 
-    Do izb = zb_lo, zb_hi
+    Do izb = 1, nzbatchmx
       If ( mask(izb) ) Then
 
         ! Check if this is the first step, or if matrix needs to be reanalyzed
@@ -614,17 +659,17 @@ Contains
                 lia0 = lia
                 lia = int(1.2*max(info(3),info(4)))
 
-                Allocate (jcn0(lia,zb_lo:zb_hi))
+                Allocate (jcn0(lia,nzbatchmx))
                 jcn0(1:lia0,:) = jcn
                 Call move_alloc(jcn0,jcn)
                 jcn(:,izb) = 0
 
-                Allocate (irn0(lia,zb_lo:zb_hi))
+                Allocate (irn0(lia,nzbatchmx))
                 irn0(1:lia0,:) = irn
                 Call move_alloc(irn0,irn)
                 irn(:,izb) = 0
 
-                Allocate (vals0(lia,zb_lo:zb_hi))
+                Allocate (vals0(lia,nzbatchmx))
                 vals0(1:lia0,:) = vals
                 Call move_alloc(vals0,vals)
                 vals(:,izb) = 0.0
@@ -633,17 +678,17 @@ Contains
                 lia0 = lia
                 lia = int(2.0*max(info(3),info(4)))
 
-                Allocate (jcn0(lia,zb_lo:zb_hi))
+                Allocate (jcn0(lia,nzbatchmx))
                 jcn0(1:lia0,:) = jcn
                 Call move_alloc(jcn0,jcn)
                 jcn(:,izb) = 0
 
-                Allocate (irn0(lia,zb_lo:zb_hi))
+                Allocate (irn0(lia,nzbatchmx))
                 irn0(1:lia0,:) = irn
                 Call move_alloc(irn0,irn)
                 irn(:,izb) = 0
 
-                Allocate (vals0(lia,zb_lo:zb_hi))
+                Allocate (vals0(lia,nzbatchmx))
                 vals0(1:lia0,:) = vals
                 Call move_alloc(vals0,vals)
                 vals(:,izb) = 0.0
@@ -682,17 +727,17 @@ Contains
               lia0 = lia
               lia = int(1.2*max(info(3),info(4)))
 
-              Allocate (jcn0(lia,zb_lo:zb_hi))
+              Allocate (jcn0(lia,nzbatchmx))
               jcn0(1:lia0,:) = jcn
               Call move_alloc(jcn0,jcn)
               jcn(:,izb) = 0
 
-              Allocate (irn0(lia,zb_lo:zb_hi))
+              Allocate (irn0(lia,nzbatchmx))
               irn0(1:lia0,:) = irn
               Call move_alloc(irn0,irn)
               irn(:,izb) = 0
 
-              Allocate (vals0(lia,zb_lo:zb_hi))
+              Allocate (vals0(lia,nzbatchmx))
               vals0(1:lia0,:) = vals
               Call move_alloc(vals0,vals)
               vals(:,izb) = 0.0
@@ -728,17 +773,17 @@ Contains
                   lia0 = lia
                   lia = int(1.2*max(info(3),info(4)))
 
-                  Allocate (jcn0(lia,zb_lo:zb_hi))
+                  Allocate (jcn0(lia,nzbatchmx))
                   jcn0(1:lia0,:) = jcn
                   Call move_alloc(jcn0,jcn)
                   jcn(:,izb) = 0
 
-                  Allocate (irn0(lia,zb_lo:zb_hi))
+                  Allocate (irn0(lia,nzbatchmx))
                   irn0(1:lia0,:) = irn
                   Call move_alloc(irn0,irn)
                   irn(:,izb) = 0
 
-                  Allocate (vals0(lia,zb_lo:zb_hi))
+                  Allocate (vals0(lia,nzbatchmx))
                   vals0(1:lia0,:) = vals
                   Call move_alloc(vals0,vals)
                   vals(:,izb) = 0.0
@@ -747,17 +792,17 @@ Contains
                   lia0 = lia
                   lia = int(2.0*max(info(3),info(4)))
 
-                  Allocate (jcn0(lia,zb_lo:zb_hi))
+                  Allocate (jcn0(lia,nzbatchmx))
                   jcn0(1:lia0,:) = jcn
                   Call move_alloc(jcn0,jcn)
                   jcn(:,izb) = 0
 
-                  Allocate (irn0(lia,zb_lo:zb_hi))
+                  Allocate (irn0(lia,nzbatchmx))
                   irn0(1:lia0,:) = irn
                   Call move_alloc(irn0,irn)
                   irn(:,izb) = 0
 
-                  Allocate (vals0(lia,zb_lo:zb_hi))
+                  Allocate (vals0(lia,nzbatchmx))
                   vals0(1:lia0,:) = vals
                   Call move_alloc(vals0,vals)
                   vals(:,izb) = 0.0
@@ -781,7 +826,7 @@ Contains
     ! This routine performs back-substitution for a LU matrix and the RHS vector.
     !-----------------------------------------------------------------------------------------------
     Use nuclear_data, Only: ny
-    Use xnet_controls, Only: idiag, iheat, kitmx, kmon, lun_diag, szbatch, zb_lo, zb_hi, lzactive
+    Use xnet_controls, Only: idiag, iheat, kitmx, kmon, lun_diag, szbatch, lzactive, nzbatchmx
     Use xnet_timers, Only: xnet_wtime, start_timer, stop_timer, timer_solve, timer_bksub
     Use xnet_types, Only: dp
     Use xnet_util, Only: xnet_terminate
@@ -789,27 +834,27 @@ Contains
 
     ! Input variables
     Integer, Intent(in) :: kstep
-    Real(dp), Intent(in) :: yrhs(ny,zb_lo:zb_hi)
-    Real(dp), Intent(in) :: t9rhs(zb_lo:zb_hi)
+    Real(dp), Intent(in) :: yrhs(ny,nzbatchmx)
+    Real(dp), Intent(in) :: t9rhs(nzbatchmx)
 
     ! Optional variables
-    Logical, Optional, Target, Intent(in) :: mask_in(zb_lo:zb_hi)
+    Logical, Optional, Target, Intent(in) :: mask_in(nzbatchmx)
 
     ! Output variables
-    Real(dp), Intent(out) :: dy(ny,zb_lo:zb_hi)
-    Real(dp), Intent(out) :: dt9(zb_lo:zb_hi)
+    Real(dp), Intent(out) :: dy(ny,nzbatchmx)
+    Real(dp), Intent(out) :: dt9(nzbatchmx)
 
     ! Local variables
     Real(dp) :: rhs(msize), dx(msize)
     Real(dp) :: relerr(3)
     Integer :: i, izb, izone, kbksub
-    Logical :: mask_1zone(zb_lo:zb_hi)
+    Logical :: mask_1zone(nzbatchmx)
     Logical, Pointer :: mask(:)
 
     If ( present(mask_in) ) Then
-      mask(zb_lo:) => mask_in
+      mask => mask_in
     Else
-      mask(zb_lo:) => lzactive(zb_lo:zb_hi)
+      mask => lzactive
     EndIf
     If ( .not. any(mask) ) Return
 
@@ -818,7 +863,7 @@ Contains
     timer_bksub = timer_bksub - start_timer
 
     mask_1zone = .false.
-    Do izb = zb_lo, zb_hi
+    Do izb = 1, nzbatchmx
       If ( mask(izb) ) Then
 
         ! Perform back substitution
@@ -862,9 +907,9 @@ Contains
     EndDo
 
     If ( idiag >= 5 ) Then
-      Do izb = zb_lo, zb_hi
+      Do izb = 1, nzbatchmx
         If ( mask(izb) ) Then
-          izone = izb + szbatch - zb_lo
+          izone = szbatch + izb - 1
           Write(lun_diag,"(a,i5)") 'BKSUB', izone
           Write(lun_diag,"(14es10.3)") (dy(i,izb),i=1,ny)
           If ( iheat > 0 ) Write(lun_diag,"(es10.3)") dt9(izb)

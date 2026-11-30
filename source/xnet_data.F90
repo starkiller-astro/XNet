@@ -1,5 +1,5 @@
 !***************************************************************************************************
-! xnet_data.f90 10/18/17
+! xnet_data.F90 10/18/17
 ! This file contains the nuclear and reaction data structures and the subroutines which read in the
 ! data and allocate the arrays.
 !***************************************************************************************************
@@ -9,7 +9,7 @@
 Module nuclear_data
   !-------------------------------------------------------------------------------------------------
   ! This module contains the essential data for each included species. Their array sizes are set in
-  ! the routine read_nuclear_data.
+  ! the routine nuclear_data_initialize.
   !-------------------------------------------------------------------------------------------------
   Use xnet_types, Only: dp
   Implicit None
@@ -35,7 +35,7 @@ Module nuclear_data
   !-------------------------------------------------------------------------------------------------
   ! This module contains the nuclear partition function data. g is the interpolation data (ng,ny),
   ! gg is the current parition function, and angm is the J. gg(0) and angm(0) are placeholders for
-  ! non-nuclei. The array sizes are set in read_nuclear_data.
+  ! non-nuclei. The array sizes are set in nuclear_data_initialize.
   !-------------------------------------------------------------------------------------------------
   Integer, Parameter    :: ng = 24      ! Number of grid points for partition function data
   Integer, Allocatable  :: it9i(:)      ! Raw partition function temperature grid from file
@@ -49,6 +49,8 @@ Module nuclear_data
     Module Procedure benuc_scalar
     Module Procedure benuc_vector
   End Interface benuc
+
+  !XOMP threadprivate(gg,dlngdt9)
 
 Contains
 
@@ -123,19 +125,19 @@ Contains
     ! distribution.
     !-----------------------------------------------------------------------------------------------
     Use xnet_constants, Only: epmev, avn
-    Use xnet_controls, Only: zb_lo, zb_hi, lzactive, tid
+    Use xnet_controls, Only: lzactive, gpu_queue, nzbatchmx
     Use xnet_types, Only: dp
     Implicit None
 
     ! Input variables
-    Real(dp), Intent(in) :: y(ny,zb_lo:zb_hi)
+    Real(dp), Intent(in) :: y(ny,nzbatchmx)
 
     ! Input/Output variables
-    Real(dp), Intent(inout) :: enb(zb_lo:zb_hi) ! Binding energy [ergs g^{-1}]
-    Real(dp), Intent(inout) :: enm(zb_lo:zb_hi) ! Mass excess [ergs g^{-1}]
+    Real(dp), Intent(inout) :: enb(nzbatchmx) ! Binding energy [ergs g^{-1}]
+    Real(dp), Intent(inout) :: enm(nzbatchmx) ! Mass excess [ergs g^{-1}]
 
     ! Optional variables
-    Logical, Optional, Target, Intent(in) :: mask_in(zb_lo:zb_hi)
+    Logical, Optional, Target, Intent(in) :: mask_in(nzbatchmx)
 
     ! Local variables
     Real(dp) :: ztot, btot
@@ -143,19 +145,19 @@ Contains
     Logical, Pointer :: mask(:)
 
     If ( present(mask_in) ) Then
-      mask(zb_lo:) => mask_in
+      mask => mask_in
     Else
-      mask(zb_lo:) => lzactive(zb_lo:zb_hi)
+      mask => lzactive
     EndIf
     If ( .not. any(mask) ) Return
 
-    !XDIR XENTER_DATA XASYNC(tid) &
+    !XDIR XENTER_DATA XASYNC(gpu_queue) &
     !XDIR XCOPYIN(mask,y,enb,enm)
 
-    !XDIR XLOOP_OUTER(1) XASYNC(tid) &
+    !XDIR XLOOP_OUTER(1) XASYNC(gpu_queue) &
     !XDIR XPRESENT(mask,y,enb,enm,zz,be) &
     !XDIR XPRIVATE(ztot,btot)
-    Do izb = zb_lo, zb_hi
+    Do izb = 1, nzbatchmx
       If ( mask(izb) ) Then
 
         ztot = 0.0
@@ -175,7 +177,7 @@ Contains
       EndIf
     EndDo
 
-    !XDIR XEXIT_DATA XASYNC(tid) &
+    !XDIR XEXIT_DATA XASYNC(gpu_queue) &
     !XDIR XCOPYOUT(enb,enm) &
     !XDIR XDELETE(mask,y)
 
@@ -186,16 +188,16 @@ Contains
     !-----------------------------------------------------------------------------------------------
     ! This routine calculates the nuclear partition functions as a function of temperature.
     !-----------------------------------------------------------------------------------------------
-    Use xnet_controls, Only: idiag, iheat, lun_diag, zb_lo, zb_hi, lzactive, tid
+    Use xnet_controls, Only: idiag, iheat, lun_diag, lzactive, gpu_queue, nzbatchmx
     Use xnet_types, Only: dp
     Use xnet_util, Only: safe_exp
     Implicit None
 
     ! Input variables
-    Real(dp), Intent(in) :: t9(zb_lo:zb_hi)
+    Real(dp), Intent(in) :: t9(nzbatchmx)
 
     ! Optional variables
-    Logical, Optional, Target, Intent(in) :: mask_in(zb_lo:zb_hi)
+    Logical, Optional, Target, Intent(in) :: mask_in(nzbatchmx)
 
     ! Local variables
     Integer :: i, ii, k, izb
@@ -203,19 +205,19 @@ Contains
     Logical, Pointer :: mask(:)
 
     If ( present(mask_in) ) Then
-      mask(zb_lo:) => mask_in
+      mask => mask_in
     Else
-      mask(zb_lo:) => lzactive(zb_lo:zb_hi)
+      mask => lzactive
     EndIf
     If ( .not. any(mask) ) Return
 
-    !XDIR XENTER_DATA XASYNC(tid) &
+    !XDIR XENTER_DATA XASYNC(gpu_queue) &
     !XDIR XCOPYIN(mask,t9)
 
-    !XDIR XLOOP_OUTER(1) XASYNC(tid) &
+    !XDIR XLOOP_OUTER(1) XASYNC(gpu_queue) &
     !XDIR XPRESENT(mask,t9,t9i,gg,g,dlngdt9) &
     !XDIR XPRIVATE(ii,rdt9)
-    Do izb = zb_lo, zb_hi
+    Do izb = 1, nzbatchmx
       If ( mask(izb) ) Then
 
         !XDIR XLOOP_SERIAL(1)
@@ -269,7 +271,7 @@ Contains
     EndDo
 
     !If ( idiag >= 1 ) Then
-    !  Do izb = zb_lo, zb_hi
+    !  Do izb = 1, nzbatchmx
     !    If ( mask(izb) ) Then
     !      Write(lun_diag,"(a5,i3,es14.7)") 'PartF',ii,t9(izb)
     !      Write(lun_diag,"(5(i4,es12.4))") (i, gg(i,izb), i=1,ny)
@@ -277,7 +279,7 @@ Contains
     !  EndDo
     !EndIf
 
-    !XDIR XEXIT_DATA XASYNC(tid) &
+    !XDIR XEXIT_DATA XASYNC(gpu_queue) &
     !XDIR XDELETE(mask,t9)
 
     Return
@@ -452,7 +454,7 @@ Contains
     Return
   End Subroutine read_netwinv
 
-  Subroutine read_nuclear_data(data_dir,data_desc)
+  Subroutine nuclear_data_initialize(data_dir,data_desc)
     !-----------------------------------------------------------------------------------------------
     ! This routine reads, from the file netwinv, the nuclei included along with the nuclear data
     ! which will be needed for later calculations. This data includes the atomic number, the number
@@ -461,7 +463,7 @@ Contains
     ! the set of nuclear data is read in, it is assigned to the proper nuclei.
     !-----------------------------------------------------------------------------------------------
     Use xnet_constants, Only: avn, bip1, m_e, m_n, m_p, m_u, five3rd, thbim1
-    Use xnet_controls, Only: iheat, nzevolve, tid
+    Use xnet_controls, Only: gpu_queue, nzbatchmx
     Use xnet_parallel, Only: parallel_bcast, parallel_IOProcessor
     Use xnet_types, Only: dp
     Implicit None
@@ -568,18 +570,24 @@ Contains
     mm = aa / avn! + mex(:)*epmev/(clt*clt)
     !mm(:) = zz(:)*(m_p+m_e) + nn(:)*m_n - be(:)*epmev/(clt*clt)
 
-    Allocate (gg(0:ny,nzevolve),dlngdt9(0:ny,nzevolve))
-
-    !XDIR XENTER_DATA XASYNC(tid) &
+    !XDIR XENTER_DATA XASYNC(gpu_queue) &
     !XDIR XCOPYIN(aa,zz,nn,be,mex,mm,ia,iz,in) &
     !XDIR XCOPYIN(zz2,zz53,zzi,zseq,zseq53,zseqi) &
-    !XDIR XCOPYIN(it9i,t9i,g,angm) &
+    !XDIR XCOPYIN(it9i,t9i,g,angm)
+    !XDIR XWAIT(gpu_queue)
+
+    !XOMP parallel default(shared)
+    Allocate (gg(0:ny,nzbatchmx),dlngdt9(0:ny,nzbatchmx))
+    !XDIR XENTER_DATA XASYNC(gpu_queue) &
     !XDIR XCREATE(gg,dlngdt9)
+    !XDIR XWAIT(gpu_queue)
+    !XOMP end parallel
+
 
     Return
-  End Subroutine read_nuclear_data
+  End Subroutine nuclear_data_initialize
 
-  Subroutine format_nuclear_data(lun_out,data_dir)
+  Subroutine format_nuclear_data(lun_out,data_dir,show_progress)
     !-----------------------------------------------------------------------------------------------
     ! This routine reads from the file netwinv, the nuclei included along with the nuclear data
     ! which will be needed for later calculations. This data includes the atomic number, the number
@@ -596,6 +604,7 @@ Contains
     ! Input variables
     Integer, Intent(in) :: lun_out
     Character(*), Intent(in) :: data_dir
+    Logical, Intent(in) :: show_progress
 
     ! Local variables
     Character(5), Allocatable :: nname_test(:)
@@ -607,7 +616,7 @@ Contains
     ! Check and read sunet
     Call check_nuclear_inputs(data_dir)
     Call read_sunet(data_dir)
-    Write(lun_out,*) ny
+    If ( show_progress ) Write(lun_out,*) ny
     Allocate (nname_test(0:ny))
     nname_test = nname
     ny_test = ny
@@ -665,6 +674,50 @@ Contains
     Return
   End Subroutine format_nuclear_data
 
+  Subroutine nuclear_data_finalize
+    !-----------------------------------------------------------------------------------------------
+    ! Remove device mappings before releasing nuclear data and partition-function work arrays.
+    !-----------------------------------------------------------------------------------------------
+    Use xnet_controls, Only: gpu_queue
+    Implicit None
+    !XOMP parallel default(shared)
+    If ( Allocated(gg) ) Then
+      !XDIR XEXIT_DATA XASYNC(gpu_queue) &
+      !XDIR XDELETE(gg,dlngdt9)
+      !XDIR XWAIT(gpu_queue)
+      Deallocate (gg,dlngdt9)
+    EndIf
+    !XOMP end parallel
+
+    If ( Allocated(aa) ) Then
+      !XDIR XEXIT_DATA XASYNC(gpu_queue) &
+      !XDIR XDELETE(aa,zz,nn,be,mex,mm,ia,iz,in) &
+      !XDIR XDELETE(zz2,zz53,zzi,zseq,zseq53,zseqi,it9i,t9i,g,angm)
+      !XDIR XWAIT(gpu_queue)
+    EndIf
+    If ( Allocated(nname) ) Deallocate (nname)
+    If ( Allocated(aa) ) Deallocate (aa)
+    If ( Allocated(zz) ) Deallocate (zz)
+    If ( Allocated(nn) ) Deallocate (nn)
+    If ( Allocated(be) ) Deallocate (be)
+    If ( Allocated(mex) ) Deallocate (mex)
+    If ( Allocated(mm) ) Deallocate (mm)
+    If ( Allocated(ia) ) Deallocate (ia)
+    If ( Allocated(iz) ) Deallocate (iz)
+    If ( Allocated(in) ) Deallocate (in)
+    If ( Allocated(zz2) ) Deallocate (zz2)
+    If ( Allocated(zz53) ) Deallocate (zz53)
+    If ( Allocated(zzi) ) Deallocate (zzi)
+    If ( Allocated(zseq) ) Deallocate (zseq)
+    If ( Allocated(zseq53) ) Deallocate (zseq53)
+    If ( Allocated(zseqi) ) Deallocate (zseqi)
+    If ( Allocated(it9i) ) Deallocate (it9i)
+    If ( Allocated(t9i) ) Deallocate (t9i)
+    If ( Allocated(g) ) Deallocate (g)
+    If ( Allocated(angm) ) Deallocate (angm)
+    Return
+  End Subroutine nuclear_data_finalize
+
 End Module nuclear_data
 
 Module reaction_data
@@ -717,18 +770,60 @@ Module reaction_data
   ! Reaction rates after folding cross-sections in with counting factors
   Real(dp), Allocatable :: b1(:,:), b2(:,:), b3(:,:), b4(:,:) ! Coefficiencts of the Y terms in Eq. 10 of Hix & Meyer (2006)
 
+  !XOMP threadprivate(b1,b2,b3,b4,csect1,csect2,csect3,csect4,dcsect1dt9,dcsect2dt9,dcsect3dt9,dcsect4dt9)
+
 Contains
 
-  Subroutine read_reaction_data(data_dir)
+  Subroutine network_data_initialize(data_dir,data_description)
+    !-----------------------------------------------------------------------------------------------
+    ! Read species metadata and reaction tables in that order. The frontends call this after
+    ! applying controls and before evolution initialization. Standalone logs data_description before
+    ! evolve_initialize reads the reaction-matching data and writes its diagnostic summary.
+    !-----------------------------------------------------------------------------------------------
+    Use nuclear_data, Only: nuclear_data_initialize
+    Implicit None
+
+    ! Input arguments
+    Character(*), Intent(in) :: data_dir
+
+    ! Output arguments
+    Character(80), Intent(out) :: data_description
+
+    Call nuclear_data_initialize(data_dir,data_description)
+    Call reaction_data_initialize(data_dir)
+
+    Return
+  End Subroutine network_data_initialize
+
+  Subroutine network_data_finalize
+    !-----------------------------------------------------------------------------------------------
+    ! Release the weak/neutrino rates, reaction tables and nuclear data initialized by
+    ! network_data_initialize. Zone and solver cleanup must finish first; controls and GPU
+    ! resources remain available until these data owners have removed their device mappings.
+    !-----------------------------------------------------------------------------------------------
+    Use nuclear_data, Only: nuclear_data_finalize
+    Use xnet_ffn, Only: ffn_finalize
+    Use xnet_nnu, Only: nnu_finalize
+    Implicit None
+
+    Call ffn_finalize
+    Call nnu_finalize
+    Call reaction_data_finalize
+    Call nuclear_data_finalize
+
+    Return
+  End Subroutine network_data_finalize
+
+  Subroutine reaction_data_initialize(data_dir)
     !-----------------------------------------------------------------------------------------------
     ! This routine reads in the necessary reaction data.
     !-----------------------------------------------------------------------------------------------
     Use nuclear_data, Only: ny, izmax, nname, zz
     Use xnet_constants, Only: five3rd
-    Use xnet_controls, Only: iheat, iscrn, lun_stderr, nzevolve, iweak0, tid
-    Use xnet_ffn, Only: read_ffn_data, ffnsum, ffnenu, ffn_ec, ffn_beta, ffn_qval, has_logft, &
-      & qkffn, phasei, dphaseidt9, ngrid, rffn, dlnrffndt9
-    Use xnet_nnu, Only: read_nnu_data, nnu_match, ntnu, nnuspec, sigmanu, ltnu, fluxnu, rnnu
+    Use xnet_controls, Only: iheat, iscrn, lun_stderr, iweak0, gpu_queue, nzbatchmx
+    Use xnet_ffn, Only: ffn_workspace_initialize, read_ffn_data, ffnsum, ffnenu, ffn_ec, ffn_beta, ffn_qval, has_logft, &
+      & ngrid
+    Use xnet_nnu, Only: nnu_rates_initialize, read_nnu_data, nnu_match, ntnu, nnuspec, sigmanu
     Use xnet_parallel, Only: parallel_bcast, parallel_IOProcessor
     Use xnet_types, Only: dp
     Use xnet_util, Only: xnet_terminate
@@ -790,52 +885,47 @@ Contains
         Call read_ffn_data(nffn,data_dir)
       Else
         Allocate (ffnsum(nffn,ngrid),ffnenu(nffn,ngrid))
-        Allocate (qkffn(0:nffn,nzevolve))
+
         Allocate (has_logft(nffn))
         ffnsum = 0.0
         ffnenu = 0.0
-        qkffn = 0.0
+
         has_logft = 0
 
         ! Additional data for logft rates
         Allocate (ffn_ec(nffn,ngrid),ffn_beta(nffn,ngrid))
         Allocate (ffn_qval(nffn))
-        Allocate (phasei(nffn,nzevolve),dphaseidt9(nffn,nzevolve))
+
         ffn_ec = 0.0
         ffn_beta = 0.0
         ffn_qval = 0.0
-        phasei = 0.0
-        dphaseidt9 = 0.0
+
       EndIf
       Call parallel_bcast(ffnsum)
       Call parallel_bcast(ffnenu)
-      Call parallel_bcast(qkffn)
       Call parallel_bcast(has_logft)
 
       ! Additional data for logft rates
       Call parallel_bcast(ffn_ec)
       Call parallel_bcast(ffn_beta)
       Call parallel_bcast(ffn_qval)
-      Call parallel_bcast(phasei)
-      Call parallel_bcast(dphaseidt9)
     Else
       Allocate (ffnsum(1,ngrid),ffnenu(1,ngrid))
-      Allocate (qkffn(1,nzevolve))
+
       Allocate (has_logft(1))
       ffnsum = 0.0
       ffnenu = 0.0
-      qkffn = 0.0
+
       has_logft = 0
 
       ! Additional arrays for logft rates
       Allocate (ffn_ec(1,ngrid),ffn_beta(1,ngrid))
       Allocate (ffn_qval(1))
-      Allocate (phasei(1,nzevolve),dphaseidt9(1,nzevolve))
+
       ffn_ec = 0.0
       ffn_beta = 0.0
       ffn_qval = 0.0
-      phasei = 0.0
-      dphaseidt9 = 0.0
+
     EndIf
 
     ! If there are NNU rates, read in the NNU data and set NNU array sizes
@@ -843,20 +933,16 @@ Contains
       If ( parallel_IOProcessor() ) Then
         Call read_nnu_data(nnnu,data_dir)
       Else
-        Allocate (ltnu(nnuspec,nzevolve))
-        Allocate (fluxnu(nnuspec,nzevolve))
+
         Allocate (sigmanu(nnnu,ntnu))
-        ltnu = 0.0
-        fluxnu = 0.0
+
         sigmanu = 0.0
       EndIf
       Call parallel_bcast(sigmanu)
     Else
-      Allocate (ltnu(nnuspec,nzevolve))
-      Allocate (fluxnu(nnuspec,nzevolve))
+
       Allocate (sigmanu(1,ntnu))
-      ltnu = 0.0
-      fluxnu = 0.0
+
       sigmanu = 0.0
     EndIf
 
@@ -1009,37 +1095,42 @@ Contains
       EndDo
     EndDo
 
-    Allocate (b1(nan(1),nzevolve))
-    Allocate (b2(nan(2),nzevolve))
-    Allocate (b3(nan(3),nzevolve))
-    Allocate (b4(nan(4),nzevolve))
-    Allocate (csect1(nr1,nzevolve))
-    Allocate (csect2(nr2,nzevolve))
-    Allocate (csect3(nr3,nzevolve))
-    Allocate (csect4(nr4,nzevolve))
-    Allocate (dcsect1dt9(nr1,nzevolve))
-    Allocate (dcsect2dt9(nr2,nzevolve))
-    Allocate (dcsect3dt9(nr3,nzevolve))
-    Allocate (dcsect4dt9(nr4,nzevolve))
+    Call ffn_workspace_initialize(nffn)
+    Call nnu_rates_initialize(nnnu)
 
-    Allocate (rffn(max(1,nffn),nzevolve))
-    Allocate (dlnrffndt9(max(1,nffn),nzevolve))
-    Allocate (rnnu(max(1,nnnu),nnuspec,nzevolve))
+    !XOMP parallel default(shared)
+    Allocate (b1(nan(1),nzbatchmx))
+    Allocate (b2(nan(2),nzbatchmx))
+    Allocate (b3(nan(3),nzbatchmx))
+    Allocate (b4(nan(4),nzbatchmx))
+    Allocate (csect1(nr1,nzbatchmx))
+    Allocate (csect2(nr2,nzbatchmx))
+    Allocate (csect3(nr3,nzbatchmx))
+    Allocate (csect4(nr4,nzbatchmx))
+    Allocate (dcsect1dt9(nr1,nzbatchmx))
+    Allocate (dcsect2dt9(nr2,nzbatchmx))
+    Allocate (dcsect3dt9(nr3,nzbatchmx))
+    Allocate (dcsect4dt9(nr4,nzbatchmx))
 
-    !XDIR XENTER_DATA XASYNC(tid) &
+
+    !XDIR XENTER_DATA XASYNC(gpu_queue) &
+    !XDIR XCREATE(b1,b2,b3,b4,csect1,csect2,csect3,csect4) &
+    !XDIR XCREATE(dcsect1dt9,dcsect2dt9,dcsect3dt9,dcsect4dt9)
+    !XDIR XWAIT(gpu_queue)
+    !XOMP end parallel
+
+    !XDIR XENTER_DATA XASYNC(gpu_queue) &
     !XDIR XCOPYIN(nreac,nan,la,le,iffn,innu,rc1,rc2,rc3,rc4) &
     !XDIR XCOPYIN(iwk1,iwk2,iwk3,iwk4,irev1,irev2,irev3,irev4) &
     !XDIR XCOPYIN(mu1,mu2,mu3,mu4,a1,a2,a3,a4,n1i,n2i,n3i,n4i) &
     !XDIR XCOPYIN(n10,n11,n20,n21,n22,n30,n31,n32,n33,n40,n41,n42,n43,n44) &
-    !XDIR XCOPYIN(iffn,ffnsum,ffnenu,qkffn) &
-    !XDIR XCOPYIN(has_logft,ffn_ec,ffn_beta,ffn_qval,phasei,dphaseidt9) &
-    !XDIR XCOPYIN(innu,sigmanu,ltnu,fluxnu) &
-    !XDIR XCREATE(b1,b2,b3,b4,csect1,csect2,csect3,csect4) &
-    !XDIR XCREATE(dcsect1dt9,dcsect2dt9,dcsect3dt9,dcsect4dt9) &
-    !XDIR XCREATE(rffn,dlnrffndt9,rnnu)
+    !XDIR XCOPYIN(ffnsum,ffnenu) &
+    !XDIR XCOPYIN(has_logft,ffn_ec,ffn_beta,ffn_qval) &
+    !XDIR XCOPYIN(sigmanu)
+    !XDIR XWAIT(gpu_queue)
 
     Return
-  End Subroutine read_reaction_data
+  End Subroutine reaction_data_initialize
 
   Subroutine enudot(y,sqnu,mask_in)
     !-----------------------------------------------------------------------------------------------
@@ -1047,19 +1138,19 @@ Contains
     !-----------------------------------------------------------------------------------------------
     Use nuclear_data, Only: ny
     Use xnet_constants, Only: epmev, avn
-    Use xnet_controls, Only: zb_lo, zb_hi, lzactive, tid
+    Use xnet_controls, Only: lzactive, gpu_queue, nzbatchmx
     Use xnet_ffn, Only: qkffn
     Use xnet_types, Only: dp
     Implicit None
 
     ! Input variables
-    Real(dp), Intent(in) :: y(ny,zb_lo:zb_hi)
+    Real(dp), Intent(in) :: y(ny,nzbatchmx)
 
     ! Input/Output variables
-    Real(dp), Intent(inout) :: sqnu(zb_lo:zb_hi) ! Neutrino energy loss rate [ergs g^{-1} s^{-1}]
+    Real(dp), Intent(inout) :: sqnu(nzbatchmx) ! Neutrino energy loss rate [ergs g^{-1} s^{-1}]
 
     ! Optional variables
-    Logical, Optional, Target, Intent(in) :: mask_in(zb_lo:zb_hi)
+    Logical, Optional, Target, Intent(in) :: mask_in(nzbatchmx)
 
     ! Local variables
     Real(dp) :: sqnu1
@@ -1067,9 +1158,9 @@ Contains
     Logical, Pointer :: mask(:)
 
     If ( present(mask_in) ) Then
-      mask(zb_lo:) => mask_in
+      mask => mask_in
     Else
-      mask(zb_lo:) => lzactive(zb_lo:zb_hi)
+      mask => lzactive
     EndIf
     If ( .not. any(mask) ) Return
 
@@ -1077,13 +1168,13 @@ Contains
     
       nr1 = nreac(1)
 
-      !XDIR XENTER_DATA XASYNC(tid) &
+      !XDIR XENTER_DATA XASYNC(gpu_queue) &
       !XDIR XCOPYIN(mask,y,sqnu)
 
-      !XDIR XLOOP_OUTER(1) XASYNC(tid) &
+      !XDIR XLOOP_OUTER(1) XASYNC(gpu_queue) &
       !XDIR XPRESENT(mask,qkffn,iffn,y,sqnu) &
       !XDIR XPRIVATE(sqnu1)
-      Do izb = zb_lo, zb_hi
+      Do izb = 1, nzbatchmx
         If ( mask(izb) ) Then
 
           ! Loop over 1 species weak reactions to calculate neutrino loss
@@ -1099,7 +1190,7 @@ Contains
         EndIf
       EndDo
 
-      !XDIR XEXIT_DATA XASYNC(tid) &
+      !XDIR XEXIT_DATA XASYNC(gpu_queue) &
       !XDIR XCOPYOUT(sqnu) &
       !XDIR XDELETE(mask,y)
 
@@ -1107,5 +1198,92 @@ Contains
 
     Return
   End Subroutine enudot
+
+  Subroutine reaction_data_finalize
+    !-----------------------------------------------------------------------------------------------
+    ! Remove device mappings before releasing reaction tables and rate work arrays.
+    !-----------------------------------------------------------------------------------------------
+    Use xnet_controls, Only: gpu_queue
+    Implicit None
+    !XOMP parallel default(shared)
+    If ( Allocated(b1) ) Then
+      !XDIR XEXIT_DATA XASYNC(gpu_queue) &
+      !XDIR XDELETE(b1,b2,b3,b4,csect1,csect2,csect3,csect4,dcsect1dt9,dcsect2dt9,dcsect3dt9,dcsect4dt9)
+      !XDIR XWAIT(gpu_queue)
+    EndIf
+    If ( Allocated(b1) ) Deallocate (b1)
+    If ( Allocated(b2) ) Deallocate (b2)
+    If ( Allocated(b3) ) Deallocate (b3)
+    If ( Allocated(b4) ) Deallocate (b4)
+    If ( Allocated(csect1) ) Deallocate (csect1)
+    If ( Allocated(csect2) ) Deallocate (csect2)
+    If ( Allocated(csect3) ) Deallocate (csect3)
+    If ( Allocated(csect4) ) Deallocate (csect4)
+    If ( Allocated(dcsect1dt9) ) Deallocate (dcsect1dt9)
+    If ( Allocated(dcsect2dt9) ) Deallocate (dcsect2dt9)
+    If ( Allocated(dcsect3dt9) ) Deallocate (dcsect3dt9)
+    If ( Allocated(dcsect4dt9) ) Deallocate (dcsect4dt9)
+    !XOMP end parallel
+
+    If ( Allocated(la) ) Then
+      !XDIR XEXIT_DATA XASYNC(gpu_queue) &
+      !XDIR XDELETE(nreac,nan,la,le,iffn,innu,rc1,rc2,rc3,rc4) &
+      !XDIR XDELETE(iwk1,iwk2,iwk3,iwk4,irev1,irev2,irev3,irev4) &
+      !XDIR XDELETE(mu1,mu2,mu3,mu4,a1,a2,a3,a4,n1i,n2i,n3i,n4i) &
+      !XDIR XDELETE(n10,n11,n20,n21,n22,n30,n31,n32,n33,n40,n41,n42,n43,n44)
+      !XDIR XWAIT(gpu_queue)
+    EndIf
+    If ( Allocated(n1i) ) Deallocate (n1i)
+    If ( Allocated(n2i) ) Deallocate (n2i)
+    If ( Allocated(n3i) ) Deallocate (n3i)
+    If ( Allocated(n4i) ) Deallocate (n4i)
+    If ( Allocated(rc1) ) Deallocate (rc1)
+    If ( Allocated(rc2) ) Deallocate (rc2)
+    If ( Allocated(rc3) ) Deallocate (rc3)
+    If ( Allocated(rc4) ) Deallocate (rc4)
+    If ( Allocated(iwk1) ) Deallocate (iwk1)
+    If ( Allocated(iwk2) ) Deallocate (iwk2)
+    If ( Allocated(iwk3) ) Deallocate (iwk3)
+    If ( Allocated(iwk4) ) Deallocate (iwk4)
+    If ( Allocated(ires1) ) Deallocate (ires1)
+    If ( Allocated(ires2) ) Deallocate (ires2)
+    If ( Allocated(ires3) ) Deallocate (ires3)
+    If ( Allocated(ires4) ) Deallocate (ires4)
+    If ( Allocated(irev1) ) Deallocate (irev1)
+    If ( Allocated(irev2) ) Deallocate (irev2)
+    If ( Allocated(irev3) ) Deallocate (irev3)
+    If ( Allocated(irev4) ) Deallocate (irev4)
+    If ( Allocated(q1) ) Deallocate (q1)
+    If ( Allocated(q2) ) Deallocate (q2)
+    If ( Allocated(q3) ) Deallocate (q3)
+    If ( Allocated(q4) ) Deallocate (q4)
+    If ( Allocated(iffn) ) Deallocate (iffn)
+    If ( Allocated(innu) ) Deallocate (innu)
+    If ( Allocated(la) ) Deallocate (la)
+    If ( Allocated(le) ) Deallocate (le)
+    If ( Allocated(mu1) ) Deallocate (mu1)
+    If ( Allocated(mu2) ) Deallocate (mu2)
+    If ( Allocated(mu3) ) Deallocate (mu3)
+    If ( Allocated(mu4) ) Deallocate (mu4)
+    If ( Allocated(n11) ) Deallocate (n11)
+    If ( Allocated(n21) ) Deallocate (n21)
+    If ( Allocated(n22) ) Deallocate (n22)
+    If ( Allocated(n31) ) Deallocate (n31)
+    If ( Allocated(n32) ) Deallocate (n32)
+    If ( Allocated(n33) ) Deallocate (n33)
+    If ( Allocated(n41) ) Deallocate (n41)
+    If ( Allocated(n42) ) Deallocate (n42)
+    If ( Allocated(n43) ) Deallocate (n43)
+    If ( Allocated(n44) ) Deallocate (n44)
+    If ( Allocated(n10) ) Deallocate (n10)
+    If ( Allocated(n20) ) Deallocate (n20)
+    If ( Allocated(n30) ) Deallocate (n30)
+    If ( Allocated(n40) ) Deallocate (n40)
+    If ( Allocated(a1) ) Deallocate (a1)
+    If ( Allocated(a2) ) Deallocate (a2)
+    If ( Allocated(a3) ) Deallocate (a3)
+    If ( Allocated(a4) ) Deallocate (a4)
+    Return
+  End Subroutine reaction_data_finalize
 
 End Module reaction_data

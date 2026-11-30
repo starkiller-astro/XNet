@@ -18,7 +18,7 @@
     "LAPACK_VER": "NETLIB"
   },
   "inputs": {
-    "control": "test/regression/cases/heat_sn160/control",
+    "control": "test/regression/cases/heat_sn160/controls.nml",
     "network_data": "test/Data_SN160",
     "network_source_inputs": [
       "sunet",
@@ -39,7 +39,7 @@
     "eos_table": "tools/starkiller-helmholtz/helm_table.dat"
   },
   "input_sha256": {
-    "test/regression/cases/heat_sn160/control": "2ad80d24bd4f055c0b88e7d6b2f5fe2005a2a047bb9a67cd983a1031cc683321",
+    "test/regression/cases/heat_sn160/controls.nml": "6317fadd80be6350d96b0aad45b38903f7bd6a4e5596fd159cf20396c9fd36f7",
     "test/Data_SN160/sunet": "d20da4d9fae2b4093e67d258530c5506cc44b50775b09b797893a1c41effdaac",
     "test/Data_SN160/netsu": "9dca0e4ae011f9ef3de4090f512ad9b6b31e70454e897e60506cdb75a9867b48",
     "test/Data_SN160/netweak": "a374458b8b9439ab6c00d71292b89216d08a98c09dd0104f4046e93f28a4ae0f",
@@ -111,12 +111,12 @@
     },
     "electron_fraction": {
       "value": {
-        "1": 0.49886745,
-        "2": 0.49912204,
+        "1": 0.49885957,
+        "2": 0.49912205,
         "3": 0.49928188,
-        "4": 0.499532,
-        "5": 0.49953803,
-        "6": 0.49953848
+        "4": 0.49952961,
+        "5": 0.49953353,
+        "6": 0.49953678
       },
       "exact": false,
       "atol": 5e-08,
@@ -1791,5 +1791,25 @@
     "4": 6.528182670376981e-07,
     "5": 6.509448336012521e-07,
     "6": 6.275374562309008e-07
+  },
+  "field_updates": {
+    "electron_fraction": {
+      "generated_from_revision": "d8dc7efe90e2c4511bcca5a095b740d651cbf9c3",
+      "generated_on": "2026-11-06",
+      "platform": "macOS-26.7.1-arm64-arm-64bit-Mach-O",
+      "compiler": "GNU Fortran (Homebrew GCC 16.2.0) 16.2.0",
+      "build": {
+        "CMODE": "OPT",
+        "PE_ENV": "GNU",
+        "MPI_MODE": "OFF",
+        "OPENMP_MODE": "OFF",
+        "GPU_MODE": "OFF",
+        "EOS": "STARKILLER",
+        "MATRIX_SOLVER": "dense",
+        "LAPACK_VER": "NETLIB"
+      },
+      "reason": "Issue #181: Ye from the accepted composition, normalized as the EOS moments; all other reference values and tolerances retain their original producer metadata.",
+      "maintainer_approval": "https://github.com/jaharris87/XNet/pull/182#issuecomment-6692358484"
+    }
   }
 }

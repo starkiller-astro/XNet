@@ -19,12 +19,14 @@ Contains
       & new_unittest('safe exponential', test_safe_exp), &
       & new_unittest('mass normalization', test_norm), &
       & new_unittest('mass and charge normalization', test_ye_norm), &
+      & new_unittest('positive logical unit allocation', test_get_new_unit), &
       & new_unittest('ordered output suffix', test_name_ordered), &
       & new_unittest('trajectory scalar boundaries', test_t9rhofind_scalar), &
       & new_unittest('trajectory vector mask', test_t9rhofind_vector), &
       & new_unittest('abundance scalar moment', test_y_moment_scalar), &
       & new_unittest('abundance vector mask', test_y_moment_vector), &
       & new_unittest('neutrino interpolation', test_nnu_flux), &
+      & new_unittest('neutrino history and rate lifetimes', test_nnu_lifetimes), &
       & new_unittest('NSE unscreened states', test_nse_unscreened), &
       & new_unittest('NSE supplied guess repeatability', test_nse_repeatability), &
       & new_unittest('NSE screened behavior', test_nse_screened) ]
@@ -102,6 +104,39 @@ Contains
 
     Return
   End Subroutine test_ye_norm
+
+  Subroutine test_get_new_unit(error)
+    Use xnet_util, Only: getNewUnit
+    Implicit None
+
+    Type(error_type), Allocatable, Intent(out) :: error
+
+    Integer :: candidate, i, ierr, opened_count
+    Integer :: opened_units(1000)
+
+    opened_count = 0
+    Do
+      candidate = getNewUnit()
+      Call check(error,candidate > 0)
+      If ( allocated(error) ) Exit
+      Call check(error,candidate < 100 .or. candidate > 102)
+      If ( allocated(error) ) Exit
+
+      Open(unit=candidate,status='scratch',action='readwrite',iostat=ierr)
+      Call check(error,ierr,0)
+      If ( allocated(error) ) Exit
+      opened_count = opened_count + 1
+      opened_units(opened_count) = candidate
+
+      If ( candidate > 102 ) Exit
+    EndDo
+
+    Do i = 1, opened_count
+      Close(opened_units(i))
+    EndDo
+
+    Return
+  End Subroutine test_get_new_unit
 
   Subroutine test_name_ordered(error)
     Use xnet_util, Only: name_ordered
@@ -267,6 +302,46 @@ Contains
     Return
   End Subroutine test_y_moment_vector
 
+  Subroutine test_nnu_lifetimes(error)
+    Use xnet_controls, Only: nzbatchmx
+    Use xnet_nnu, Only: nnu_initialize, nnu_history_finalize, nnu_finalize, &
+      & tmevnu, fluxcms, sigmanu, ntnu
+    Implicit None
+
+    Type(error_type), Allocatable, Intent(out) :: error
+    Integer :: saved_nzbatchmx
+    Logical :: histories_released, rates_preserved, histories_recreated, all_released
+
+    saved_nzbatchmx = nzbatchmx
+    nzbatchmx = 2
+    Call nnu_finalize
+    Allocate (sigmanu(1,ntnu))
+    sigmanu = 7.0_dp
+    Call nnu_initialize(3)
+    Call nnu_history_finalize
+
+    histories_released = .not. allocated(tmevnu) .and. .not. allocated(fluxcms)
+    rates_preserved = .false.
+    If ( allocated(sigmanu) ) rates_preserved = all(sigmanu == 7.0_dp)
+
+    Call nnu_initialize(2)
+    histories_recreated = size(tmevnu,1) == 2 .and. size(fluxcms,1) == 2
+    Call nnu_finalize
+    all_released = .not. allocated(tmevnu) .and. .not. allocated(fluxcms) .and. .not. allocated(sigmanu)
+    Call nnu_finalize
+    nzbatchmx = saved_nzbatchmx
+
+    Call check(error,histories_released)
+    If ( allocated(error) ) Return
+    Call check(error,rates_preserved)
+    If ( allocated(error) ) Return
+    Call check(error,histories_recreated)
+    If ( allocated(error) ) Return
+    Call check(error,all_released)
+
+    Return
+  End Subroutine test_nnu_lifetimes
+
   Subroutine test_nnu_flux(error)
     Use xnet_nnu, Only: nnuspec, nnu_flux
     Implicit None
@@ -389,14 +464,13 @@ Contains
 
   Subroutine initialize_zone_fixture
     Use xnet_conditions, Only: nh, rhoh, t9h, th
-    Use xnet_controls, Only: lzactive, nzevolve, zb_hi, zb_lo
+    Use xnet_controls, Only: lzactive, nzbatchmx
     Implicit None
 
     Integer :: zone
 
-    zb_lo = 1
-    zb_hi = 3
-    nzevolve = 3
+
+    nzbatchmx = 3
     If ( allocated(lzactive) ) Deallocate(lzactive)
     Allocate(lzactive(3))
     lzactive = .True.

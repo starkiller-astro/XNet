@@ -90,11 +90,14 @@ else
   MPI_SRC := $(SOURCE_DIR)/xnet_parallel_stubs.F90
 endif
 
+EOS_MODULE_FLAGS :=
+EOS_THERMO_SRC :=
 ifeq ($(EOS),STARKILLER)
   STARKILLER_HELMHOLTZ_PATH ?= $(ROOT_DIR)/tools/starkiller-helmholtz
+  EOS_THERMO_SRC := $(SOURCE_DIR)/xnet_eos_starkiller.F90
   EOS_SRC := $(abspath $(STARKILLER_HELMHOLTZ_PATH))/actual_eos.F90 \
              $(abspath $(STARKILLER_HELMHOLTZ_PATH))/eos_type.F90 \
-             $(SOURCE_DIR)/xnet_eos_starkiller.F90
+             $(SOURCE_DIR)/xnet_eos.F90 $(EOS_THERMO_SRC)
 else ifeq ($(EOS),BAHCALL)
   EOS_SRC := $(SOURCE_DIR)/xnet_eos_bahcall.F90
 else ifeq ($(EOS),HELMHOLTZ)

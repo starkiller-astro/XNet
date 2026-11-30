@@ -1,5 +1,5 @@
 !***************************************************************************************************
-! jacobian_dense.f90 10/18/17
+! xnet_jacobian_dense.F90 10/18/17
 ! The routines in this file assume a dense Jacobian and use a dense linear algebra package.
 !
 ! The bulk of the computational cost of the network (60-95%) is the solving of the matrix equation.
@@ -7,7 +7,7 @@
 ! networks from a few dozen up to a couple hundred species, hand tuned dense solvers such as those
 ! supplied by the hardware manufacturer (often LAPACK) or third-parties like NAG, IMSL, etc. are
 ! fastest. However for larger matrices, sparse solvers are faster.
-!*******************************************************************************
+!***************************************************************************************************
 
 #include "xnet_macros.fh"
 
@@ -49,14 +49,16 @@ Module xnet_jacobian
   Real(dp), Parameter :: pivot_thresh = 1.0e-4
   Logical, Allocatable :: pivot(:)
 
+  !XOMP threadprivate(dydotdy,jac,rhs,indx,info,hjac,hrhs,hindx,djac,drhs,dindx,diag0,mult1,pivot)
+
 Contains
 
-  Subroutine read_jacobian_data(data_dir)
+  Subroutine jacobian_initialize(data_dir)
     !-----------------------------------------------------------------------------------------------
     ! Initializes the Jacobian data.
     !-----------------------------------------------------------------------------------------------
     Use nuclear_data, Only: ny
-    Use xnet_controls, Only: iheat, nzevolve, tid
+    Use xnet_controls, Only: iheat, gpu_queue, nzbatchmx
     Use xnet_gpu, Only: dev_ptr
     Implicit None
 
@@ -73,62 +75,74 @@ Contains
       msize = ny
     EndIf
 
-    Allocate (diag0(nzevolve))
-    Allocate (mult1(nzevolve))
-    Allocate (pivot(nzevolve))
+    !XOMP parallel default(shared) private(izb)
+    Allocate (diag0(nzbatchmx))
+    Allocate (mult1(nzbatchmx))
+    Allocate (pivot(nzbatchmx))
     diag0 = 0.0
     mult1 = 1.0
     pivot = .false.
 
-    Allocate (dydotdy(msize,msize,nzevolve))
-    Allocate (jac(msize,msize,nzevolve))
-    Allocate (rhs(msize,nzevolve))
-    Allocate (indx(msize,nzevolve))
-    Allocate (info(nzevolve))
+    Allocate (dydotdy(msize,msize,nzbatchmx))
+    Allocate (jac(msize,msize,nzbatchmx))
+    Allocate (rhs(msize,nzbatchmx))
+    Allocate (indx(msize,nzbatchmx))
+    Allocate (info(nzbatchmx))
     dydotdy = 0.0
     jac = 0.0
     rhs = 0.0
     indx = 0
     info = 0
 
-    !XDIR XENTER_DATA XASYNC(tid) &
+    !XDIR XENTER_DATA XASYNC(gpu_queue) &
     !XDIR XCOPYIN(dydotdy,jac,rhs,indx,info,diag0,mult1,pivot)
 
-    Allocate (hjac(nzevolve))
-    Allocate (hrhs(nzevolve))
-    Allocate (hindx(nzevolve))
-    Do izb = 1, nzevolve
+    Allocate (hjac(nzbatchmx))
+    Allocate (hrhs(nzbatchmx))
+    Allocate (hindx(nzbatchmx))
+    Do izb = 1, nzbatchmx
       hjac(izb) = c_loc( jac(1,1,izb) )
       hrhs(izb) = c_loc( rhs(1,izb) )
       hindx(izb) = c_loc( indx(1,izb) )
     EndDo
 
-    Allocate (djac(nzevolve))
-    Allocate (drhs(nzevolve))
-    Allocate (dindx(nzevolve))
-    Do izb = 1, nzevolve
+    Allocate (djac(nzbatchmx))
+    Allocate (drhs(nzbatchmx))
+    Allocate (dindx(nzbatchmx))
+    Do izb = 1, nzbatchmx
       djac(izb) = dev_ptr( jac(1,1,izb) )
       drhs(izb) = dev_ptr( rhs(1,izb) )
       dindx(izb) = dev_ptr( indx(1,izb) )
     EndDo
 
-    !XDIR XENTER_DATA XASYNC(tid) &
+    !XDIR XENTER_DATA XASYNC(gpu_queue) &
     !XDIR XCOPYIN(djac,drhs,dindx)
 
+    !XOMP end parallel
+
     Return
-  End Subroutine read_jacobian_data
+  End Subroutine jacobian_initialize
 
   Subroutine jacobian_finalize
-    Use xnet_controls, Only: tid
+    !-----------------------------------------------------------------------------------------------
+    ! Remove device mappings before releasing dense matrix and solver arrays. Call outside
+    ! parallel regions with the initialized OpenMP team, after all threads have finished,
+    ! while controls and GPU resources are still available.
+    !-----------------------------------------------------------------------------------------------
+    Use xnet_controls, Only: gpu_queue
     Implicit None
 
-    !XDIR XEXIT_DATA XASYNC(tid) &
-    !XDIR XDELETE(dydotdy,jac,rhs,indx,info,djac,drhs,dindx,diag0,mult1,pivot)
-
-    Deallocate (diag0,mult1,pivot)
-    Deallocate (dydotdy,jac,rhs,indx,info)
-    Deallocate (hjac,hrhs,hindx)
-    Deallocate (djac,drhs,dindx)
+    !XOMP parallel default(shared)
+    If ( allocated(dydotdy) ) Then
+      !XDIR XEXIT_DATA XASYNC(gpu_queue) &
+      !XDIR XDELETE(dydotdy,jac,rhs,indx,info,djac,drhs,dindx,diag0,mult1,pivot)
+      !XDIR XWAIT(gpu_queue)
+      Deallocate (diag0,mult1,pivot)
+      Deallocate (dydotdy,jac,rhs,indx,info)
+      Deallocate (hjac,hrhs,hindx)
+      Deallocate (djac,drhs,dindx)
+    EndIf
+    !XOMP end parallel
 
     Return
   End Subroutine jacobian_finalize
@@ -139,15 +153,15 @@ Contains
     ! adding diag to the diagonal elements.
     !-----------------------------------------------------------------------------------------------
     Use nuclear_data, Only: ny, nname
-    Use xnet_controls, Only: idiag, iheat, lun_diag, szbatch, zb_lo, zb_hi, lzactive, tid
+    Use xnet_controls, Only: idiag, iheat, lun_diag, szbatch, lzactive, gpu_queue, nzbatchmx
     Use xnet_types, Only: dp
     Implicit None
 
     ! Input variables
-    Real(dp), Optional, Target, Intent(in) :: diag_in(zb_lo:zb_hi), mult_in(zb_lo:zb_hi)
+    Real(dp), Optional, Target, Intent(in) :: diag_in(nzbatchmx), mult_in(nzbatchmx)
 
     ! Optional variables
-    Logical, Optional, Target, Intent(in) :: mask_in(zb_lo:zb_hi)
+    Logical, Optional, Target, Intent(in) :: mask_in(nzbatchmx)
 
     ! Local variables
     Integer :: i, j, i0, j1, izb, izone
@@ -156,31 +170,31 @@ Contains
     Logical, Pointer :: mask(:)
 
     If ( present(mask_in) ) Then
-      mask(zb_lo:) => mask_in
+      mask => mask_in
     Else
-      mask(zb_lo:) => lzactive(zb_lo:zb_hi)
+      mask => lzactive
     EndIf
     If ( .not. any(mask) ) Return
 
     If ( present(diag_in) ) Then
-      diag(zb_lo:) => diag_in
+      diag => diag_in
     Else
-      diag(zb_lo:) => diag0(zb_lo:zb_hi)
+      diag => diag0
     EndIf
     If ( present(mult_in) ) Then
-      mult(zb_lo:) => mult_in
+      mult => mult_in
     Else
-      mult(zb_lo:) => mult1(zb_lo:zb_hi)
+      mult => mult1
     EndIf
 
-    !XDIR XENTER_DATA XASYNC(tid) &
+    !XDIR XENTER_DATA XASYNC(gpu_queue) &
     !XDIR XCOPYIN(mask,diag,mult)
 
-    !XDIR XLOOP_OUTER(2) XASYNC(tid) &
+    !XDIR XLOOP_OUTER(2) XASYNC(gpu_queue) &
     !XDIR XPRESENT(jac,dydotdy,pivot) &
     !XDIR XPRESENT(mask,diag,mult) &
     !XDIR XPRIVATE(rsum)
-    Do izb = zb_lo, zb_hi
+    Do izb = 1, nzbatchmx
       Do j1 = 1, msize
         If ( mask(izb) ) Then
           rsum = 0.0
@@ -198,15 +212,15 @@ Contains
         EndIf
       EndDo
     EndDo
-    !XDIR XUPDATE XASYNC(tid) &
+    !XDIR XUPDATE XASYNC(gpu_queue) &
     !XDIR XHOST(pivot)
 
     If ( idiag >= 3 ) Then
-      !XDIR XUPDATE XWAIT(tid) &
+      !XDIR XUPDATE XWAIT(gpu_queue) &
       !XDIR XHOST(pivot,jac)
-      Do izb = zb_lo, zb_hi
+      Do izb = 1, nzbatchmx
         If ( mask(izb) ) Then
-          izone = izb + szbatch - zb_lo
+          izone = szbatch + izb - 1
           If ( pivot(izb) ) Then
             Do j = 1, msize
               rsum = 0.0
@@ -226,11 +240,11 @@ Contains
     EndIf
 
     If ( idiag >= 5 ) Then
-      !XDIR XUPDATE XWAIT(tid) &
+      !XDIR XUPDATE XWAIT(gpu_queue) &
       !XDIR XHOST(diag,mult,jac)
-      Do izb = zb_lo, zb_hi
+      Do izb = 1, nzbatchmx
         If ( mask(izb) ) Then
-          izone = izb + szbatch - zb_lo
+          izone = szbatch + izb - 1
           Write(lun_diag,"(a9,i5,2es24.16)") 'JAC_SCALE',izone,diag(izb),mult(izb)
           Do i = 1, ny
             Write(lun_diag,"(3a)") 'J(',nname(i),',Y)'
@@ -248,7 +262,7 @@ Contains
       EndDo
     EndIf
 
-    !XDIR XEXIT_DATA XASYNC(tid) &
+    !XDIR XEXIT_DATA XASYNC(gpu_queue) &
     !XDIR XDELETE(mask,diag,mult)
     
     Return
@@ -265,15 +279,14 @@ Contains
       & n10, n20, n30, n40
     Use xnet_abundances, Only: yt
     Use xnet_conditions, Only: cv
-    Use xnet_controls, Only: iheat, idiag, ktot, lun_diag, nzbatchmx, szbatch, zb_lo, zb_hi, &
-      & lzactive, tid
+    Use xnet_controls, Only: iheat, idiag, ktot, lun_diag, nzbatchmx, szbatch, lzactive, gpu_queue
     Use xnet_timers, Only: xnet_wtime, start_timer, stop_timer, timer_jacob
     Use xnet_types, Only: dp
     Implicit None
 
     ! Optional variables
-    Real(dp), Optional, Target, Intent(in) :: diag_in(zb_lo:zb_hi), mult_in(zb_lo:zb_hi)
-    Logical, Optional, Target, Intent(in) :: mask_in(zb_lo:zb_hi)
+    Real(dp), Optional, Target, Intent(in) :: diag_in(nzbatchmx), mult_in(nzbatchmx)
+    Logical, Optional, Target, Intent(in) :: mask_in(nzbatchmx)
 
     ! Local variables
     Integer :: i, j, i0, j1, izb, izone
@@ -281,26 +294,26 @@ Contains
     Logical, Pointer :: mask(:)
 
     If ( present(mask_in) ) Then
-      mask(zb_lo:) => mask_in
+      mask => mask_in
     Else
-      mask(zb_lo:) => lzactive(zb_lo:zb_hi)
+      mask => lzactive
     EndIf
     If ( .not. any(mask) ) Return
 
     start_timer = xnet_wtime()
     timer_jacob = timer_jacob - start_timer
 
-    !XDIR XENTER_DATA XASYNC(tid) &
+    !XDIR XENTER_DATA XASYNC(gpu_queue) &
     !XDIR XCOPYIN(mask)
 
     ! Build the Jacobian
-    !XDIR XLOOP_OUTER(2) XASYNC(tid) &
+    !XDIR XLOOP_OUTER(2) XASYNC(gpu_queue) &
     !XDIR XPRIVATE(s1,s2,s3,s4) &
     !XDIR XPRESENT(mask,dydotdy,yt,b1,b2,b3,b4,la,le,cv,mex) &
     !XDIR XPRESENT(n10,n11,n20,n21,n22,n30,n31,n32,n33,n40,n41,n42,n43,n44) &
     !XDIR XPRESENT(mu1,mu2,mu3,mu4,a1,a2,a3,a4) &
-    !XDIR XPRESENT(b1,b2,b3,b4,dcsect1dt9,dcsect2dt9,dcsect3dt9,dcsect4dt9)
-    Do izb = zb_lo, zb_hi
+    !XDIR XPRESENT(dcsect1dt9,dcsect2dt9,dcsect3dt9,dcsect4dt9)
+    Do izb = 1, nzbatchmx
       Do i0 = 1, ny
         If ( mask(izb) ) Then
           !XDIR XLOOP_INNER(1)
@@ -372,10 +385,10 @@ Contains
     EndDo
 
     If ( iheat > 0 ) Then
-      !XDIR XLOOP_OUTER(2) XASYNC(tid) &
+      !XDIR XLOOP_OUTER(2) XASYNC(gpu_queue) &
       !XDIR XPRESENT(mask,dydotdy,cv,mex) &
       !XDIR XPRIVATE(sdot)
-      Do izb = zb_lo, zb_hi
+      Do izb = 1, nzbatchmx
         Do j1 = 1, msize
           If ( mask(izb) ) Then
             sdot = 0.0
@@ -390,9 +403,9 @@ Contains
       EndDo
     EndIf
 
-    !XDIR XLOOP_OUTER(1) XASYNC(tid) &
+    !XDIR XLOOP_OUTER(1) XASYNC(gpu_queue) &
     !XDIR XPRESENT(mask,ktot)
-    Do izb = zb_lo, zb_hi
+    Do izb = 1, nzbatchmx
       If ( mask(izb) ) Then
         ktot(3,izb) = ktot(3,izb) + 1
       EndIf
@@ -402,11 +415,11 @@ Contains
     Call jacobian_scale(diag_in,mult_in,mask_in = mask_in)
 
     If ( idiag >= 5 ) Then
-      !XDIR XUPDATE XWAIT(tid) &
+      !XDIR XUPDATE XWAIT(gpu_queue) &
       !XDIR XHOST(dydotdy)
-      Do izb = zb_lo, zb_hi
+      Do izb = 1, nzbatchmx
         If ( mask(izb) ) Then
-          izone = izb + szbatch - zb_lo
+          izone = szbatch + izb - 1
           Write(lun_diag,"(a9,i5)") 'JAC_BUILD',izone
           Do i = 1, ny
             Write(lun_diag,"(3a)") 'dYDOT(',nname(i),')/dY'
@@ -424,7 +437,7 @@ Contains
       EndDo
     EndIf
 
-    !XDIR XEXIT_DATA XASYNC(tid) &
+    !XDIR XEXIT_DATA XASYNC(gpu_queue) &
     !XDIR XDELETE(mask)
 
     stop_timer = xnet_wtime()
@@ -438,7 +451,7 @@ Contains
     ! This routine solves the system of equations composed of the Jacobian and RHS vector.
     !-----------------------------------------------------------------------------------------------
     Use nuclear_data, Only: ny
-    Use xnet_controls, Only: idiag, iheat, lun_diag, nzbatch, szbatch, zb_lo, zb_hi, lzactive, tid
+    Use xnet_controls, Only: idiag, iheat, lun_diag, szbatch, lzactive, gpu_queue, nzbatchmx
     Use xnet_linalg, Only: LinearSolveBatched_GPU, LinearSolve_CPU
     Use xnet_timers, Only: xnet_wtime, start_timer, stop_timer, timer_solve
     Use xnet_types, Only: dp
@@ -446,38 +459,41 @@ Contains
 
     ! Input variables
     Integer, Intent(in) :: kstep
-    Real(dp), Intent(in) :: yrhs(ny,zb_lo:zb_hi)
-    Real(dp), Intent(in) :: t9rhs(zb_lo:zb_hi)
+    Real(dp), Intent(in) :: yrhs(ny,nzbatchmx)
+    Real(dp), Intent(in) :: t9rhs(nzbatchmx)
 
     ! Output variables
-    Real(dp), Intent(out) :: dy(ny,zb_lo:zb_hi)
-    Real(dp), Intent(out) :: dt9(zb_lo:zb_hi)
+    Real(dp), Intent(out) :: dy(ny,nzbatchmx)
+    Real(dp), Intent(out) :: dt9(nzbatchmx)
 
     ! Optional variables
-    Logical, Optional, Target, Intent(in) :: mask_in(zb_lo:zb_hi)
+    Logical, Optional, Target, Intent(in) :: mask_in(nzbatchmx)
 
     ! Local variables
     Integer :: i, izb, izone, istat
+#if defined(XNET_GPU)
+    Integer :: first, last, batchcount
+#endif
     Logical :: any_pivot
     Logical, Pointer :: mask(:)
 
     If ( present(mask_in) ) Then
-      mask(zb_lo:) => mask_in
+      mask => mask_in
     Else
-      mask(zb_lo:) => lzactive(zb_lo:zb_hi)
+      mask => lzactive
     EndIf
     If ( .not. any(mask) ) Return
 
     start_timer = xnet_wtime()
     timer_solve = timer_solve - start_timer
 
-    !XDIR XENTER_DATA XASYNC(tid) &
+    !XDIR XENTER_DATA XASYNC(gpu_queue) &
     !XDIR XCREATE(dy,dt9) &
     !XDIR XCOPYIN(mask,yrhs,t9rhs)
 
-    !XDIR XLOOP_OUTER(1) XASYNC(tid) &
+    !XDIR XLOOP_OUTER(1) XASYNC(gpu_queue) &
     !XDIR XPRESENT(mask,rhs,yrhs,t9rhs)
-    Do izb = zb_lo, zb_hi
+    Do izb = 1, nzbatchmx
       If ( mask(izb) ) Then
         !XDIR XLOOP_INNER(1)
         Do i = 1, ny
@@ -495,15 +511,28 @@ Contains
     ! Solve the linear system
 #if defined(XNET_GPU)
 #if USE_NOPIVOT
-    any_pivot = any(pivot(zb_lo:zb_hi))
+    any_pivot = any(pivot)
 #else
     any_pivot = .true.
 #endif
-    call LinearSolveBatched_GPU &
-      & ( 'N', msize, 1, jac(1,1,zb_lo), djac(zb_lo), msize, indx(1,zb_lo), &
-      &   dindx(zb_lo), rhs(1,zb_lo), drhs(zb_lo), msize, info(zb_lo), nzbatch, pivot = any_pivot )
+    ! Vendor batched solves require contiguous systems. Submit each active run
+    ! in its existing source order, leaving holes and cached factors untouched.
+    first = 1
+    Do last = 1, nzbatchmx
+      If ( .not. mask(last) ) Then
+        first = last + 1
+        Cycle
+      EndIf
+      If ( last < nzbatchmx ) Then
+        If ( mask(last+1) ) Cycle
+      EndIf
+      batchcount = last - first + 1
+      call LinearSolveBatched_GPU &
+        & ( 'N', msize, 1, jac(1,1,first), djac(first), msize, indx(1,first), &
+        &   dindx(first), rhs(1,first), drhs(first), msize, info(first), batchcount, pivot = any_pivot )
+    EndDo
 #else
-    Do izb = zb_lo, zb_hi
+    Do izb = 1, nzbatchmx
       If ( mask(izb) ) Then
         call LinearSolve_CPU &
           & ( 'N', msize, 1, jac(1,1,izb), msize, indx(1,izb), rhs(1,izb), msize, info(izb) )
@@ -511,9 +540,9 @@ Contains
     EndDo
 #endif
 
-    !XDIR XLOOP_OUTER(1) XASYNC(tid) &
+    !XDIR XLOOP_OUTER(1) XASYNC(gpu_queue) &
     !XDIR XPRESENT(mask,rhs,dy,dt9)
-    Do izb = zb_lo, zb_hi
+    Do izb = 1, nzbatchmx
       If ( mask(izb) ) Then
         !XDIR XLOOP_INNER(1)
         Do i = 1, ny
@@ -524,11 +553,11 @@ Contains
     EndDo
 
     If ( idiag >= 6 ) Then
-      !XDIR XUPDATE XWAIT(tid) &
+      !XDIR XUPDATE XWAIT(gpu_queue) &
       !XDIR XHOST(dy,dt9)
-      Do izb = zb_lo, zb_hi
+      Do izb = 1, nzbatchmx
         If ( mask(izb) ) Then
-          izone = izb + szbatch - zb_lo
+          izone = szbatch + izb - 1
           Write(lun_diag,"(a,i5)") 'JAC_SOLVE',izone
           Write(lun_diag,"(14es10.3)") (dy(i,izb),i=1,ny)
           If ( iheat > 0 ) Write(lun_diag,"(es10.3)") dt9(izb)
@@ -536,7 +565,7 @@ Contains
       EndDo
     EndIf
 
-    !XDIR XEXIT_DATA XASYNC(tid) &
+    !XDIR XEXIT_DATA XASYNC(gpu_queue) &
     !XDIR XCOPYOUT(dy,dt9) &
     !XDIR XDELETE(mask,yrhs,t9rhs)
 
@@ -550,8 +579,11 @@ Contains
     !-----------------------------------------------------------------------------------------------
     ! This routine performs the LU matrix decomposition for the Jacobian.
     !-----------------------------------------------------------------------------------------------
-    Use xnet_controls, Only: idiag, lun_diag, nzbatch, szbatch, zb_lo, zb_hi, lzactive, tid
+    Use xnet_controls, Only: idiag, lun_diag, szbatch, lzactive, gpu_queue, nzbatchmx
     Use xnet_linalg, Only: LUDecompBatched_GPU, LUDecomp_CPU
+#if defined(XNET_OMP_OL) && defined(XNET_LA_ROCM)
+    Use xnet_gpu, Only: stream, stream_sync
+#endif
     Use xnet_timers, Only: xnet_wtime, start_timer, stop_timer, timer_solve, timer_decmp
     Implicit None
 
@@ -559,17 +591,20 @@ Contains
     Integer, Intent(in) :: kstep
 
     ! Optional variables
-    Logical, Optional, Target, Intent(in) :: mask_in(zb_lo:zb_hi)
+    Logical, Optional, Target, Intent(in) :: mask_in(nzbatchmx)
 
     ! Local variables
     Integer :: i, j, izb, izone, istat
+#if defined(XNET_GPU)
+    Integer :: first, last, batchcount
+#endif
     Logical :: any_pivot
     Logical, Pointer :: mask(:)
 
     If ( present(mask_in) ) Then
-      mask(zb_lo:) => mask_in
+      mask => mask_in
     Else
-      mask(zb_lo:) => lzactive(zb_lo:zb_hi)
+      mask => lzactive
     EndIf
     If ( .not. any(mask) ) Return
 
@@ -580,15 +615,27 @@ Contains
     ! Calculate the LU decomposition
 #if defined(XNET_GPU)
 #if USE_NOPIVOT
-    any_pivot = any(pivot(zb_lo:zb_hi))
+    any_pivot = any(pivot)
 #else
     any_pivot = .true.
 #endif
-    call LUDecompBatched_GPU &
-      & ( msize, msize, jac(1,1,zb_lo), djac(zb_lo), msize, indx(1,zb_lo), &
-      &   dindx(zb_lo), info(zb_lo), nzbatch, pivot = any_pivot )
+    ! BDF can reuse LU factors in zones outside the refactor mask.
+    first = 1
+    Do last = 1, nzbatchmx
+      If ( .not. mask(last) ) Then
+        first = last + 1
+        Cycle
+      EndIf
+      If ( last < nzbatchmx ) Then
+        If ( mask(last+1) ) Cycle
+      EndIf
+      batchcount = last - first + 1
+      call LUDecompBatched_GPU &
+        & ( msize, msize, jac(1,1,first), djac(first), msize, indx(1,first), &
+        &   dindx(first), info(first), batchcount, pivot = any_pivot )
+    EndDo
 #else
-    Do izb = zb_lo, zb_hi
+    Do izb = 1, nzbatchmx
       If ( mask(izb) ) Then
         call LUDecomp_CPU &
           & ( msize, msize, jac(1,1,izb), msize, indx(1,izb), info(izb) )
@@ -597,11 +644,15 @@ Contains
 #endif
 
     If ( idiag >= 6 ) Then
-      !XDIR XUPDATE XWAIT(tid) &
-      !XDIR XHOST(jac)
-      Do izb = zb_lo, zb_hi
+#if defined(XNET_OMP_OL) && defined(XNET_LA_ROCM)
+      ! OpenMP target updates are not ordered on the hipBLAS stream.
+      Call stream_sync(stream)
+#endif
+      !XDIR XUPDATE XWAIT(gpu_queue) &
+      !XDIR XHOST(jac,info)
+      Do izb = 1, nzbatchmx
         If ( mask(izb) ) Then
-          izone = izb + szbatch - zb_lo
+          izone = szbatch + izb - 1
           Write(lun_diag,"(a3,i5,i4)") 'LUD',izone,info(izb)
           Write(lun_diag,"(14es9.1)") ((jac(i,j,izb),j=1,msize),i=1,msize)
         EndIf
@@ -620,7 +671,7 @@ Contains
     ! This routine performs back-substitution for a LU matrix and the RHS vector.
     !-----------------------------------------------------------------------------------------------
     Use nuclear_data, Only: ny
-    Use xnet_controls, Only: idiag, iheat, lun_diag, nzbatch, szbatch, zb_lo, zb_hi, lzactive, tid
+    Use xnet_controls, Only: idiag, iheat, lun_diag, szbatch, lzactive, gpu_queue, nzbatchmx
     Use xnet_linalg, Only: LUBksubBatched_GPU, LUBksub_CPU
     Use xnet_timers, Only: xnet_wtime, start_timer, stop_timer, timer_solve, timer_bksub
     Use xnet_types, Only: dp
@@ -628,25 +679,28 @@ Contains
 
     ! Input variables
     Integer, Intent(in) :: kstep
-    Real(dp), Intent(in) :: yrhs(ny,zb_lo:zb_hi)
-    Real(dp), Intent(in) :: t9rhs(zb_lo:zb_hi)
+    Real(dp), Intent(in) :: yrhs(ny,nzbatchmx)
+    Real(dp), Intent(in) :: t9rhs(nzbatchmx)
 
     ! Output variables
-    Real(dp), Intent(out) :: dy(ny,zb_lo:zb_hi)
-    Real(dp), Intent(out) :: dt9(zb_lo:zb_hi)
+    Real(dp), Intent(out) :: dy(ny,nzbatchmx)
+    Real(dp), Intent(out) :: dt9(nzbatchmx)
 
     ! Optional variables
-    Logical, Optional, Target, Intent(in) :: mask_in(zb_lo:zb_hi)
+    Logical, Optional, Target, Intent(in) :: mask_in(nzbatchmx)
 
     ! Local variables
     Integer :: i, izb, izone
+#if defined(XNET_GPU)
+    Integer :: first, last, batchcount
+#endif
     Logical :: any_pivot
     Logical, Pointer :: mask(:)
 
     If ( present(mask_in) ) Then
-      mask(zb_lo:) => mask_in
+      mask => mask_in
     Else
-      mask(zb_lo:) => lzactive(zb_lo:zb_hi)
+      mask => lzactive
     EndIf
     If ( .not. any(mask) ) Return
 
@@ -654,13 +708,13 @@ Contains
     timer_solve = timer_solve - start_timer
     timer_bksub = timer_bksub - start_timer
 
-    !XDIR XENTER_DATA XASYNC(tid) &
+    !XDIR XENTER_DATA XASYNC(gpu_queue) &
     !XDIR XCREATE(dy,dt9) &
     !XDIR XCOPYIN(mask,yrhs,t9rhs)
 
-    !XDIR XLOOP_OUTER(1) XASYNC(tid) &
+    !XDIR XLOOP_OUTER(1) XASYNC(gpu_queue) &
     !XDIR XPRESENT(mask,rhs,yrhs,t9rhs)
-    Do izb = zb_lo, zb_hi
+    Do izb = 1, nzbatchmx
       If ( mask(izb) ) Then
         !XDIR XLOOP_INNER(1)
         Do i = 1, ny
@@ -677,17 +731,27 @@ Contains
 
     ! Solve the LU-decomposed triangular system via back-substitution
 #if defined(XNET_GPU)
-    ! TODO: pack djac pointers into djacp array with only non-converged points
 #if USE_NOPIVOT
-    any_pivot = any(pivot(zb_lo:zb_hi))
+    any_pivot = any(pivot)
 #else
     any_pivot = .true.
 #endif
-    call LUBksubBatched_GPU &
-      & ( 'N', msize, 1, jac(1,1,zb_lo), djac(zb_lo), msize, indx(1,zb_lo), &
-      &   dindx(zb_lo), rhs(1,zb_lo), drhs(zb_lo), msize, info(zb_lo), nzbatch, pivot = any_pivot )
+    first = 1
+    Do last = 1, nzbatchmx
+      If ( .not. mask(last) ) Then
+        first = last + 1
+        Cycle
+      EndIf
+      If ( last < nzbatchmx ) Then
+        If ( mask(last+1) ) Cycle
+      EndIf
+      batchcount = last - first + 1
+      call LUBksubBatched_GPU &
+        & ( 'N', msize, 1, jac(1,1,first), djac(first), msize, indx(1,first), &
+        &   dindx(first), rhs(1,first), drhs(first), msize, info(first), batchcount, pivot = any_pivot )
+    EndDo
 #else
-    Do izb = zb_lo, zb_hi
+    Do izb = 1, nzbatchmx
       If ( mask(izb) ) Then
         call LUBksub_CPU &
           & ( 'N', msize, 1, jac(1,1,izb), msize, indx(1,izb), rhs(1,izb), msize, info(izb) )
@@ -695,9 +759,9 @@ Contains
     EndDo
 #endif
 
-    !XDIR XLOOP_OUTER(1) XASYNC(tid) &
+    !XDIR XLOOP_OUTER(1) XASYNC(gpu_queue) &
     !XDIR XPRESENT(mask,rhs,dy,dt9)
-    Do izb = zb_lo, zb_hi
+    Do izb = 1, nzbatchmx
       If ( mask(izb) ) Then
         !XDIR XLOOP_INNER(1)
         Do i = 1, ny
@@ -708,11 +772,11 @@ Contains
     EndDo
 
     If ( idiag >= 6 ) Then
-      !XDIR XUPDATE XWAIT(tid) &
+      !XDIR XUPDATE XWAIT(gpu_queue) &
       !XDIR XHOST(dy,dt9)
-      Do izb = zb_lo, zb_hi
+      Do izb = 1, nzbatchmx
         If ( mask(izb) ) Then
-          izone = izb + szbatch - zb_lo
+          izone = szbatch + izb - 1
           Write(lun_diag,"(a,i5)") 'BKSUB', izone
           Write(lun_diag,"(14es10.3)") (dy(i,izb),i=1,ny)
           If ( iheat > 0 ) Write(lun_diag,"(es10.3)") dt9(izb)
@@ -720,7 +784,7 @@ Contains
       EndDo
     EndIf
 
-    !XDIR XEXIT_DATA XASYNC(tid) &
+    !XDIR XEXIT_DATA XASYNC(gpu_queue) &
     !XDIR XCOPYOUT(dy,dt9) &
     !XDIR XDELETE(mask,yrhs,t9rhs)
 
