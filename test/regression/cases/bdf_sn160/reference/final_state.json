@@ -22,7 +22,7 @@
     "LAPACK_VER": "NETLIB"
   },
   "inputs": {
-    "control": "test/regression/cases/bdf_sn160/control",
+    "control": "test/regression/cases/bdf_sn160/controls.nml",
     "network_data": "test/Data_SN160",
     "network_source_inputs": [
       "sunet",
@@ -60,7 +60,7 @@
     }
   },
   "input_sha256": {
-    "test/regression/cases/bdf_sn160/control": "e0976b89e4a968d9c2408dc46262e049ac25b0294fb450845c77adfb707e7b6f",
+    "test/regression/cases/bdf_sn160/controls.nml": "56c1a6e57f2922939ddc2bb0a77326325b8eef9641901405a4d529048e03820b",
     "test/Data_SN160/sunet": "d20da4d9fae2b4093e67d258530c5506cc44b50775b09b797893a1c41effdaac",
     "test/Data_SN160/netsu": "9dca0e4ae011f9ef3de4090f512ad9b6b31e70454e897e60506cdb75a9867b48",
     "test/Data_SN160/netweak": "a374458b8b9439ab6c00d71292b89216d08a98c09dd0104f4046e93f28a4ae0f",
@@ -188,11 +188,11 @@
     "electron_fraction": {
       "value": {
         "1": 0.49885684,
-        "2": 0.49912074,
-        "3": 0.49928049,
+        "2": 0.49912081,
+        "3": 0.49928089,
         "4": 0.4995296,
         "5": 0.49953348,
-        "6": 0.49953675
+        "6": 0.49953674
       },
       "exact": false,
       "atol": 1e-07,
@@ -1874,5 +1874,25 @@
     "4": 8.800967520589042e-07,
     "5": 1.8835243211410724e-06,
     "6": 1.7354888559209781e-06
+  },
+  "field_updates": {
+    "electron_fraction": {
+      "generated_from_revision": "d8dc7efe90e2c4511bcca5a095b740d651cbf9c3",
+      "generated_on": "2026-11-06",
+      "platform": "macOS-26.7.1-arm64-arm-64bit-Mach-O",
+      "compiler": "GNU Fortran (Homebrew GCC 16.2.0) 16.2.0",
+      "build": {
+        "CMODE": "OPT",
+        "PE_ENV": "GNU",
+        "MPI_MODE": "OFF",
+        "OPENMP_MODE": "OFF",
+        "GPU_MODE": "OFF",
+        "EOS": "STARKILLER",
+        "MATRIX_SOLVER": "dense",
+        "LAPACK_VER": "NETLIB"
+      },
+      "reason": "Issue #181: Ye from the accepted composition, normalized as the EOS moments; all other reference values and tolerances retain their original producer metadata.",
+      "maintainer_approval": "https://github.com/jaharris87/XNet/pull/182#issuecomment-6692358484"
+    }
   }
 }

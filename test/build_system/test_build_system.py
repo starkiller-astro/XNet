@@ -34,6 +34,122 @@ def require_failure(result: subprocess.CompletedProcess[str], message: str) -> N
     assert message in result.stdout + result.stderr, result.stdout + result.stderr
 
 
+def check_host_openmp_flags(
+    work: pathlib.Path, environment: Mapping[str, str]
+) -> None:
+    flags_work = work / "host-openmp-flags"
+    flags_work.mkdir()
+    hipfort = flags_work / "hipfort"
+    # Make checks this directory before selecting HIP sources. These checks
+    # inspect flags only; no HIPFort modules or accelerator compiler are used.
+    (hipfort / "include" / "hipfort" / "amdgcn").mkdir(parents=True)
+    clean_environment = dict(environment)
+    for variable in ("FFLAGS", "F90FLAGS", "MAKEFLAGS", "MFLAGS", "GNUMAKEFLAGS"):
+        clean_environment.pop(variable, None)
+
+    cpu = ("PE_ENV=GNU", "GPU_MODE=OFF")
+    cuda = ("PE_ENV=NVIDIA", "GPU_MODE=ON", "GPU_BACKEND=CUDA",
+            "GPU_LAPACK_VER=CUBLAS", "OPENACC_MODE=ON")
+    hip = ("PE_ENV=CCE", "GPU_MODE=ON", "GPU_BACKEND=HIP", "GPU_LAPACK_VER=ROCM")
+    openacc_flags = ("-acc", "-gpu=ptxinfo", "-Minfo=accel")
+    models = (
+        ("cpu", cpu, ()),
+        ("cuda-openacc", cuda, openacc_flags),
+        ("hip-openacc", (*hip, "OPENACC_MODE=ON"), ("-h", "acc")),
+        ("hip-target", (*hip, "OPENMP_OL_MODE=ON"), ("-fopenmp",)),
+    )
+    cases = [
+        (f"{name}-{host.lower()}", host, options, directive_flags, {}, ())
+        for name, options, directive_flags in models
+        for host in ("OFF", "ON")
+    ]
+    cases.extend((
+        ("cpu-fflags", "ON", (*cpu, "FFLAGS=-O1 -fopenmp -DXNET_TEST_FFLAGS"),
+         (), {}, ("-DXNET_TEST_FFLAGS",)),
+        ("cuda-caller-flags", "ON", (*cuda,
+         "FFLAGS=-O1 -mp=multicore -acc -gpu=ptxinfo -Minfo=accel -DXNET_TEST_FFLAGS",
+         "F90FLAGS=-Mpreprocess -r8 -i4 -DXNET_TEST_F90FLAGS"),
+         openacc_flags, {}, ("-DXNET_TEST_FFLAGS", "-DXNET_TEST_F90FLAGS")),
+        ("cuda-environment-fflags", "ON", cuda, openacc_flags,
+         {"FFLAGS": "-O1 -DXNET_TEST_FFLAGS"}, ("-DXNET_TEST_FFLAGS",)),
+        ("cpu-environment-override", "ON", (*cpu, "-e"), (),
+         {"FFLAGS": "-O1 -fopenmp -DXNET_TEST_FFLAGS",
+          "F90FLAGS": "-cpp -fdefault-real-8 -DXNET_TEST_F90FLAGS"},
+         ("-DXNET_TEST_FFLAGS", "-DXNET_TEST_F90FLAGS")),
+    ))
+    for name, host, options, directive_flags, extra_environment, caller_defines in cases:
+        result = make(
+            f"BUILD_DIR={flags_work / name}", "MACHINE=generic", "CMODE=OPT",
+            "MPI_MODE=OFF", "EOS=STARKILLER", "MATRIX_SOLVER=dense", "LAPACK_VER=NETLIB",
+            "OPENACC_MODE=OFF", "OPENMP_OL_MODE=OFF", f"OPENMP_MODE={host}",
+            f"HIPFORT_DIR={hipfort}", f"ROCM_DIR={flags_work / 'rocm'}", *options,
+            "print-FFLAGS", "print-F90FLAGS", "print-COMPILE_FFLAGS",
+            "print-GPU_DIRECTIVE_FLAGS", "print-CPP_DEFINITION_FLAGS",
+            environment=dict(clean_environment, **extra_environment),
+        )
+        if host == "ON" and "OPENMP_OL_MODE=ON" in options:
+            require_failure(result, "OpenMP target GPU builds require OPENMP_MODE=OFF")
+            assert not (flags_work / name).exists(), result.stdout + result.stderr
+            continue
+        require_success(result)
+        values = dict(line.split(" = ", 1) for line in result.stdout.splitlines()
+                      if " = " in line)
+        definitions = values["CPP_DEFINITION_FLAGS"].split()
+        native_flags = (values["FFLAGS"] + " " + values["F90FLAGS"]).split()
+        compiled_flags = values["COMPILE_FFLAGS"].split()
+        for flags in (definitions, native_flags):
+            assert ("-DXNET_OMP" in flags) == (host == "ON"), (name, result.stdout)
+        assert tuple(values["GPU_DIRECTIVE_FLAGS"].split()) == directive_flags, (name, result.stdout)
+        if directive_flags:
+            assert tuple(compiled_flags[-len(directive_flags):]) == directive_flags, (name, result.stdout)
+            macro = "-DXNET_OMP_OL" if "OPENMP_OL_MODE=ON" in options else "-DXNET_OACC"
+            assert macro in definitions, (name, result.stdout)
+        if "OPENMP_OL_MODE=ON" in options:
+            # CCE still needs the directive flag with XNet's host teams disabled.
+            assert compiled_flags.count("-fopenmp") == 1, (name, result.stdout)
+        for definition in caller_defines:
+            assert definition in definitions, (name, result.stdout)
+        if caller_defines:
+            assert "-O1" in compiled_flags, (name, result.stdout)
+
+    # Reject the combined selector before provider paths or product recipes,
+    # for standalone and library builds as well as configuration queries.
+    for backend, lapack in (("CUDA", "CUBLAS"), ("HIP", "ROCM")):
+        for goal in ("xnet", "print-CPP_DEFINITION_FLAGS"):
+            build = flags_work / f"target-host-{backend}-{goal}"
+            result = make(
+                f"BUILD_DIR={build}", "MACHINE=generic", "PE_ENV=GNU", "MPI_MODE=OFF",
+                "GPU_MODE=ON", f"GPU_BACKEND={backend}", f"GPU_LAPACK_VER={lapack}",
+                "OPENACC_MODE=OFF", "OPENMP_OL_MODE=ON", "OPENMP_MODE=ON",
+                f"HIPFORT_DIR={flags_work / 'missing-hipfort'}", "-n", goal,
+                environment=clean_environment,
+            )
+            require_failure(result, "OpenMP target GPU builds require OPENMP_MODE=OFF")
+            assert not build.exists(), result.stdout + result.stderr
+
+
+def check_helmholtz_openmp(work: pathlib.Path, environment: Mapping[str, str]) -> None:
+    # HELMHOLTZ has shared external COMMON-block storage. Reject XNet's host
+    # OpenMP mode for this provider before source paths or product rules run.
+    helmholtz_source = work / "helmholtz.F90"
+    helmholtz_source.write_text("! Make selection fixture; no compilation.\n", encoding="utf-8")
+    common = ("MACHINE=generic", "PE_ENV=GNU", "MPI_MODE=OFF", "GPU_MODE=OFF",
+              "OPENACC_MODE=OFF", "OPENMP_OL_MODE=OFF", "MATRIX_SOLVER=dense",
+              f"HELMHOLTZ_PATH={work}")
+    for goal in ("xnet", "print-CPP_DEFINITION_FLAGS"):
+        result = make(f"BUILD_DIR={work / ('helmholtz-openmp-' + goal)}", *common,
+                      "EOS=HELMHOLTZ", "OPENMP_MODE=ON", "-n", goal,
+                      environment=environment)
+        require_failure(result, "EOS=HELMHOLTZ does not support OPENMP_MODE=ON")
+    supported = (("HELMHOLTZ", "OFF"), ("STARKILLER", "OFF"),
+                 ("STARKILLER", "ON"))
+    for eos, host_openmp in supported:
+        options = (*common, f"BUILD_DIR={work / ('eos-' + eos.lower() + '-' + host_openmp.lower())}",
+                   f"EOS={eos}", f"OPENMP_MODE={host_openmp}")
+        require_success(make(*options, "-n", "print-CPP_DEFINITION_FLAGS",
+                             environment=environment))
+
+
 def main() -> int:
     with tempfile.TemporaryDirectory(prefix="xnet-build-system-") as temporary:
         work = pathlib.Path(temporary)
@@ -56,6 +172,8 @@ def main() -> int:
         generic_environment.pop("LMOD_SYSTEM_NAME", None)
         generic_environment.pop("HOSTNAME", None)
         generic_environment["PATH"] = f"{tools}{os.pathsep}{generic_environment['PATH']}"
+
+        check_host_openmp_flags(work, generic_environment)
 
         auto_base = work / "automatic-names"
         automatic_names = (
@@ -99,6 +217,7 @@ def main() -> int:
         )
         require_success(automatic_ma48)
         assert "BUILD_NAME = GNU-OPT-MA48" in automatic_ma48.stdout
+
 
         explicit_name = make(
             f"BUILD_BASE={work / 'named-builds'}",
@@ -185,6 +304,30 @@ def main() -> int:
         assert "FC = ftn" in perlmutter.stdout
         assert "LAPACK_VER = LIBSCI" in perlmutter.stdout
 
+        mpi_wrapper = tools / "mpi-wrapper-with-bare-include"
+        mpi_wrapper.write_text(
+            "#!/bin/sh\n"
+            "case $1 in\n"
+            "  --showme:compile) exit 1;;\n"
+            "  -show) echo 'nvfortran -I -I/opt/mpi/include -DMPI';;\n"
+            "  -print-file-name=mpif.h) echo mpif.h;;\n"
+            "  *) exit 2;;\n"
+            "esac\n",
+            encoding="utf-8",
+        )
+        mpi_wrapper.chmod(0o755)
+        mpi_includes = make(
+            f"BUILD_DIR={work / 'mpi-wrapper-includes'}",
+            "PE_ENV=GNU",
+            "MPI_MODE=ON",
+            f"COMPILE_FC={mpi_wrapper}",
+            "print-MPI_INCLUDE_FLAGS",
+            environment=generic_environment,
+        )
+        require_success(mpi_includes)
+        assert "MPI_INCLUDE_FLAGS = -I/opt/mpi/include" in mpi_includes.stdout
+        assert "MPI_INCLUDE_FLAGS = -I " not in mpi_includes.stdout
+
         cuda_environment = dict(
             os.environ,
             LMOD_SYSTEM_NAME="perlmutter",
@@ -269,6 +412,8 @@ def main() -> int:
         for executable in ("xnet", "xnse", "net_setup"):
             assert (optimized / "bin" / executable).is_file()
 
+        check_helmholtz_openmp(work, generic_environment)
+
         config = (optimized / "config.txt").read_text(encoding="utf-8")
         assert config.startswith("XNET_CONFIG_SCHEMA=1\n")
         assert "MATRIX_SOLVER=dense\n" in config
@@ -342,14 +487,20 @@ def main() -> int:
             ),
             "incompatible BUILD_DIR configuration",
         )
-        require_failure(
-            make(
-                f"BUILD_DIR={work / 'invalid-record'}",
-                "FFLAGS=safe_flag\nINJECTED=1",
-                "xnet",
-            ),
-            "cannot represent single quotes or line breaks",
-        )
+        for flag in ("FFLAGS", "F90FLAGS", "EXTRA_FLAGS"):
+            for dry_run in (False, True):
+                mode = "dry" if dry_run else "actual"
+                invalid = work / f"invalid-record-{flag}-{mode}"
+                require_failure(
+                    make(
+                        f"BUILD_DIR={invalid}",
+                        f"{flag}=safe_flag\nINJECTED=1",
+                        *(["-n"] if dry_run else []),
+                        "xnet",
+                    ),
+                    "cannot represent single quotes or line breaks",
+                )
+                assert not invalid.exists(), "invalid flags reached build-directory creation"
 
         dense_sparse_selection = make(
             f"BUILD_DIR={work / 'dense-sparse-selection'}",

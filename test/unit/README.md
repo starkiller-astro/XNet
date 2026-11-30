@@ -33,6 +33,36 @@ modules that supply only the state needed by those routines. They check:
 - STARKILLER and Bahcall EOS interfaces; and
 - ASCII model-input success, missing-file status, and malformed input.
 
+The screening component check can also be run alone:
+
+```bash
+make -C test/unit screening-test
+make -C test/unit screening-test CMODE=DEBUG
+```
+
+It calls production `screening_initialize` and `screening` with controlled plasma
+inputs. Triple-alpha, p+alpha+alpha, and n+p+alpha strong-screening exponents
+are compared with sequential two-reactant screening, whose intermediate
+Coulomb free energies cancel. This implements the N-body relation in
+[Kushnir, Waxman & Chugunov (2019), equation (8)](https://arxiv.org/html/1805.08788#S2)
+within XNet's existing linear-mixing prescription. Reactant permutations check
+slot independence, including a neutral reactant. At fixed electron background,
+the test EOS sets `gammae = 0.5/T9` and `lambda0` proportional to `T9**(-1.5)`;
+central temperature differences check the returned strong derivative per GK.
+The difference step is `epsilon**(1/3)` and its comparison bound is
+`5e-9*max(1,abs(derivative))`, allowing truncation and cancellation in double
+precision. Algebraic comparisons use `128*epsilon*max(1,abs(expected))`.
+These are component-check bounds, not changes to scientific acceptance limits.
+
+Both `hi>=hs` choices are exercised at and around lambda 2, 2.15, 4.85, and 5
+for all three tuples, including both transition interiors. The expected
+strong value comes from the sequential pairs. Blended derivatives are checked
+against the existing weighted branch derivatives: the blend does not include
+temperature derivatives of its weights, so a finite difference of the blended
+value is not used as its derivative reference. No blend algorithm is changed.
+These synthetic checks do not establish physical validity across the fit's
+regimes or replace complete CPU and accelerator calculations.
+
 The compact NSE checks exercise software behavior and basic physical
 invariants. A separate executable loads the retained 489-species `torch489`
 network and three independently calculated complete compositions under
@@ -44,6 +74,15 @@ limits, reproduction steps, and finite-network limitations are documented in
 The test programs use shared module state, so Test Drive runs them serially.
 This restriction applies only to the test process; production sources are
 compiled with the selected OpenMP options.
+
+## Independent NSE comparison
+
+The `nse_scientific_validation_tests` executable loads the retained
+489-species `torch489` network and three complete compositions under
+`test/nse_validation/`, then calls the production `nse_initialize` and
+`nse_solve` routines directly. The scientific formulation, retained inputs,
+acceptance limits, reproduction steps, and finite-network limitations are
+documented in `test/nse_validation/README.md`.
 
 ## Sparse matrix and solver interfaces
 
@@ -60,6 +99,13 @@ construction, controls, status handling, and result association; they do not
 qualify the external solver libraries. Standalone PARDISO remains unsupported
 for production builds.
 
+`make -C test/unit sparse-lifecycle-openmp-test` runs one-, two-, and four-worker
+setup/finalize checks with solver doubles. For oneMKL PARDISO, it also checks
+that every worker receives allocated CRS and permutation arrays with the
+initial contents and distinct storage, and that temporary index changes on
+one worker leave the other workers' arrays unchanged. The checks repeat after
+finalization and reinitialization. They do not exercise real oneMKL calls.
+
 Real-library checks are available when the external software is installed:
 
 ```text
@@ -70,6 +116,14 @@ make -C test/unit clean real-pardiso-mkl-test LAPACK_VER=MKL
 The first requires maintainer-licensed HSL source outside the repository; the
 second requires an initialized oneMKL environment. Commands and evidence
 requirements are under `test/qualification/sparse_backends/`.
+
+`make -C test/unit real-pardiso-mkl-openmp-test LAPACK_VER=MKL` is a separate
+opt-in real-library check with one, two, and four fixed workers and two slots
+per worker, with and without self-heating. Every slot has a different matrix.
+It checks the same residual limits, factor reuse for a new right-hand side, changed
+matrix refactorization, and teardown/reinitialization. It links no solver
+doubles. This target requires the real oneMKL installation; the local doubles
+checks do not establish that it passes.
 
 ## Network preprocessing
 
@@ -135,8 +189,9 @@ is an interoperability smoke test, not a stored scientific endpoint.
 
 ## EOS checks
 
-The STARKILLER and Bahcall implementations are compiled separately against the
-same component tests. The checks cover initialization, finite thermodynamic
+The STARKILLER (including its thermodynamics adapter) and Bahcall
+implementations are compiled separately against the same component tests.
+The checks cover initialization, finite thermodynamic
 outputs, and expected failure for a missing Helmholtz table. The STARKILLER
 fixtures include values from the retained Timmes reference driver; the fixture
 README records how they were generated. These checks do not change the EOS
@@ -168,3 +223,55 @@ They do not qualify MPI, accelerators, optional external sparse solvers, other
 compilers, production nuclear-data quality, or long scientific calculations.
 Passing the suite demonstrates the named component and interoperability
 behavior only.
+
+## FFN table edges
+
+Run `make -C test/unit ffn-test` (or append `CMODE=DEBUG` for bounds and
+floating-point traps). The check links production FFN, Fermi-integral,
+conditions, and controls modules. Six synthetic reactions exercise ordinary
+tables, electron/positron logft entries, beta-only logft, and rate/loss cutoffs.
+Bilinear log tables with a temperature-density mixed term give analytic
+values and temperature slopes. The coordinate cross-product includes every
+knot and points just inside/outside it, both outer edges, and all corners;
+a second active lane remains interior and an inactive middle lane checks a
+partial batch. Calls alternate the optional mask and the default active mask.
+
+The checks require held table values outside `T9 = 0.01..100` and
+`log10(rho*Ye) = 1..11`, zero table temperature slopes strictly outside,
+and the adjacent interior slope at an endpoint. Logft capture phase space and
+its derivative are compared with production `effphase` at the actual state;
+this checks their composition with the held table factors, not independent
+scientific validation of the phase-space approximation. Cold synthetic states
+choose a chemical potential that avoids overflowing the existing phase-space
+exponential. Analytic checks allow `512*epsilon` relative error for values
+and `512*epsilon*max(1,abs(expected))` for logarithmic derivatives. Central
+differences of the ordinary log rate use step `epsilon**(1/3)*T9` and absolute
+error `1e-7` per GK away from knots. These bounds describe this synthetic test
+and do not change the regression suite's references or tolerances.
+
+The executable also accepts `bounds-density` and `bounds-temperature` to
+isolate the original upper-index overruns under `CMODE=DEBUG`.
+
+## NSE index safety
+
+`make -C test/unit CMODE=DEBUG nse-index-test` checks the full independent NSE
+network, CNO, and subsets without heavy nuclei, He4/Si28, common Fe/Ni nuclei,
+or bound nuclei. Each network is initialized, solved, and finalized twice.
+The tests check finite normalized mass fractions and charge at three Ye values,
+repeatability, valid public indices, and finite chemical-potential guesses from
+all six heuristics. Before each direct guess, the composition is cleared; the
+missing-He4/Si28 heuristics must put positive mass at the closest available Z/A
+for the query, rather than pass solely because a fixed seed is finite.
+Only `nse_guess` is exposed in the test copy of the module;
+the production interface is unchanged. These checks establish software behavior
+for restricted networks, not independent scientific accuracy of their NSE states.
+The existing independent NSE validation supplies the ordinary-network comparison.
+
+Run the same index checks with host worker scratch enabled in a separate directory:
+
+```sh
+OMP_NUM_THREADS=2 OMP_DYNAMIC=FALSE make -C test/unit CMODE=DEBUG \
+    OPENMP_MODE=ON BUILD_DIR=build/nse-debug-omp nse-index-test
+```
+
+The output records the number of workers that executed the checks.

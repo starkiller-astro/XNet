@@ -9,11 +9,10 @@ Module xnet_controls
   Integer :: lun_diag = error_unit
   Integer :: lun_stderr = error_unit
   Integer :: lun_stdout = output_unit
-  Integer :: nzevolve = 0
+  Integer :: nzbatchmx = 0
   Integer :: szbatch = 1
   Integer :: tid = 1
-  Integer :: zb_lo = 1
-  Integer :: zb_hi = 1
+  Integer :: gpu_queue = 1
   Logical, Allocatable, Target :: lzactive(:)
 End Module xnet_controls
 
@@ -52,7 +51,7 @@ Module xnet_eos
 
 Contains
 
-  Subroutine eos_interface(t9,rho,y,ye,cv,etae,detaedt9,xext,aext,zext)
+  Subroutine eos_update(t9,rho,y,ye,cv,etae,detaedt9,xext,aext,zext)
     Implicit None
 
     Real(dp), Intent(in) :: aext, rho, t9, xext, y(:), zext
@@ -64,7 +63,7 @@ Contains
     ye = sum(zz*y) + xext*zext/aext
 
     Return
-  End Subroutine eos_interface
+  End Subroutine eos_update
 
   Subroutine eos_screen(t9,rho,y,etae,detaedt9,ztilde,zinter,lambda0,gammae,dztildedt9, &
     & xext,aext,zext)

@@ -48,8 +48,6 @@ sparse_ind
 # xnet output files
 ts*
 ev*
-!test/qualification/frontier/evidence/
-!test/qualification/frontier/evidence/**
 net_diag*
 nse_diag*
 
@@ -60,7 +58,5 @@ core*
 test/ab*
 test/th*
 
-# runtime controls
-control*
-!test/regression/cases/*/control
-!test/qualification/parallel_zones/control
+# legacy runtime control in the repository root
+/control

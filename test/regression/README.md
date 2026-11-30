@@ -36,10 +36,16 @@ python3 -m pytest test/regression/test_xnet_regression.py
 The suite enforces a 30-second per-case process timeout. Use
 `--xnet-timeout=SECONDS` to change it deliberately.
 
+For commands and coverage, see [isolated runs](#isolated-execution-and-retained-output),
+[history readers](#bundled-history-readers), [comparison policy](#comparison-policy-and-reference-status),
+[NSE checks](#nse-runtime-behavior-coverage) and [current limits](#current-limits-and-next-cases).
+The [historical records](#historical-inputs-and-characterization) retain the original
+input assembly, build commands and characterization results.
+
 ## Isolated execution and retained output
 
 pytest supplies a new empty temporary directory for each case. The runner
-copies the complete `control` input into it, creates a local writable network
+copies the maintained `controls.nml` input into it, creates a local writable network
 directory containing the case's declared tracked source inputs, and stages
 every trajectory, Helmholtz EOS table, and any explicitly declared nested
 input at a safe relative destination. Duplicate destinations and unsafe paths
@@ -71,207 +77,32 @@ failures; timeouts, signals, nonzero status, and missing/empty required output
 as execution failures; missing or malformed diagnostic structure as parsing
 failures; and out-of-policy values or invariants as comparison failures.
 
-## Case inputs and legacy provenance
+## Bundled history readers
 
-Legacy ID 1 in `test/test_xnet.sh` names `tnsn_alpha` and calls
-`do_test_small`, which historically concatenates `test/test_settings_small`
-and `test/Test_Problems/setup_tnsn_alpha` into `test/control`. It assumes the
-script is run from `test/`, defaults silently to `../source/xnetp` if no
-executable file argument is recognized, runs ten identical zones, reads
-`Data_alpha/ab_co` and `Test_Problems/th_sn1aflame`, and expects
-`net_diag01`, ten `ev_tnsn_alpha_*` ASCII histories, and ten
-`ts_tnsn_alpha_*` binary histories. The legacy driver moves only
-`net_diag01` into `Test_Results` for comparison.
+`test_history_readers.py` additionally requires NumPy, which the bundled
+readers already use; these tests skip when NumPy is absent. Run them with:
 
-The committed `cases/tnsn_alpha/control` is the one-time concatenated input.
-Trailing whitespace was removed, and two deliberate path changes support
-isolated execution: the `Test_Results/` prefixes were removed from the ASCII
-and binary output roots, and each `Test_Problems/th_sn1aflame` path became
-`th_sn1aflame`. All numerical controls, ten zone inputs, the `Data_alpha`
-path, and the `Data_alpha/ab_co` paths are unchanged. The runner provides the
-adjusted paths in the isolated directory. Normal execution does no fragment
-concatenation.
+```bash
+python3 -m pytest test/regression/test_history_readers.py --xnet-executable=/path/to/xnet
+```
 
-The Starkiller EOS initializes even though `tnsn_alpha` disables self-heating,
-so `tools/starkiller-helmholtz/helm_table.dat` is also an explicit required
-input. Before the serial abort path returned a nonzero status, a missing table
-could produce a fatal message, a partial `net_diag01`, and process status zero.
-The runner still requires all expected output and complete final records
-instead of relying on status or stderr keyword heuristics alone.
+The test writes fresh one-zone public alpha histories with zero, two (reordered),
+and fourteen selected ASCII species. It compares all scalar columns and selected
+mass fractions between binary and ASCII output at their printed precision,
+checks the final state against the diagnostic, and exercises `last=True`,
+empty and single-step histories, zero fluxes, and the older five-scalar binary
+layout using modified copies of fresh records. Corrupt record trailers,
+truncation, foreign byte order, and eight-byte markers must raise `ValueError`.
 
-Legacy ID 51 in `test/test_xnet.sh` names `heat_alpha` and calls
-`do_test_heat`, which historically concatenates `test/test_settings_heat` and
-`test/Test_Problems/setup_heat_alpha` into `test/control`. It enables screening
-and self-heating for six zones initialized from `Data_alpha/ab_co`. The zones
-use `th_co_burn_1` through `th_co_burn_6`, covering densities from
-`1.0e7` through `3.16227766e9 g/cm^3` and target times from 10 seconds through
-`1.0e-5` seconds. The legacy run expects `net_diag01`, six
-`ev_heat_alpha_1` through `ev_heat_alpha_6` ASCII histories, and six matching
-`ts_heat_alpha_1` through `ts_heat_alpha_6` binary histories. It moves only
-`net_diag01` for its warning-only comparison. No tracked historical
-`net_diag_heat_alpha` reference is present in a clean checkout.
-
-The committed `cases/heat_alpha/control` is the one-time concatenated input.
-Trailing whitespace was removed, the `Test_Results/` prefixes were removed
-from both output roots, and the six `Test_Problems/` prefixes were removed from
-the trajectory paths. All numerical controls, zone ordering, `Data_alpha`
-path, and abundance paths are unchanged. The runner stages the six adjusted
-trajectory paths in the isolated directory. XNet uses the number of digits in
-the largest zone number for output suffixes, so this six-zone case uses `_1`
-through `_6`, while the ten-zone `tnsn_alpha` case uses `_01` through `_10`.
-
-The paired SN160 study has separate cases for Backward Euler legacy ID 53,
-`heat_sn160`, and BDF legacy ID 54, `bdf_sn160`. Both remain members of
-aggregate self-heating ID 50. Each maintained integrator has its own
-characterization reference and tolerance policy; the paired comparison is
-diagnostic and does not make one integrator's execution history a requirement
-for the other.
-
-Legacy ID 53 calls `do_test_heat`, which concatenates
-`test/test_settings_heat` and `test/Test_Problems/setup_heat_sn160`. It runs
-six serial zones with weak reactions, screening, self-heating, runtime nuclear
-data processing, no neutrino reactions, `Data_SN160/ab_co`, and ordered
-trajectories `th_co_burn_1` through `th_co_burn_6`. The required fresh output
-is `net_diag01`, six `ev_heat_sn160_1` through `_6` ASCII histories, and six
-matching `ts_heat_sn160_1` through `_6` binary histories. The 14 species in the
-ASCII-output control do not limit the diagnostic: `net_diag01` records all 160
-species in the exact order of `test/Data_SN160/sunet`.
-
-The committed `cases/heat_sn160/control` is that one-time concatenation with
-trailing whitespace removed. Its only semantic-preserving path edits remove
-the `Test_Results/` prefixes from both output roots and the `Test_Problems/`
-prefixes from all six trajectories. Numerical controls, zone block size 1,
-zone order, `Data_SN160`, abundance paths, and requested ASCII species are
-unchanged. The case stages only `sunet`, `netsu`, `netweak`, `netwinv`, and
-`ab_co` into a writable temporary `Data_SN160`; generated preprocessing files
-never enter the tracked source directory. Screening and self-heating require
-the tracked `tools/starkiller-helmholtz/helm_table.dat`.
-
-The complete legacy control differences are:
-
-| Control | Backward Euler ID 53 | BDF ID 54 | Classification |
-| --- | ---: | ---: | --- |
-| Integration choice | `1` | `3` | BDF-required numerical behavior |
-| Maximum iterations per step | `5` | `10` | BDF-required numerical behavior |
-| Convergence-condition flag | `0` | `3` | BDF-required numerical behavior |
-| Lower abundance cutoff | `1e-30` | `1e-99` | BDF-required numerical behavior |
-| Legacy zone block size | `1` | `4` | batching normalization to `1` below |
-| ASCII/binary root | `heat_sn160` | `bdf_sn160` | output naming |
-
-Legacy ID 54 calls `do_test_bdf`, which concatenates
-`test/test_settings_bdf` and `test/Test_Problems/setup_bdf_sn160` once. The
-committed `cases/bdf_sn160/control` removes trailing whitespace, removes
-`Test_Results/` from both output roots, removes `Test_Problems/` from the six
-trajectory paths, and intentionally changes the zone block size from 4 to 1.
-The focused normalized-concatenation test permits exactly those path edits and
-the batching change. All six zones, their order, the five SN160 source inputs,
-`Data_SN160/ab_co`, the six trajectories, the EOS table, the 14 requested
-ASCII species, and all other physical and numerical controls are unchanged.
-The required fresh outputs are `net_diag01`, `ev_bdf_sn160_1` through `_6`,
-and `ts_bdf_sn160_1` through `_6`.
-
-The BDF iteration, convergence, and abundance-floor values are maintained
-solver behavior. Holding block size at 1 keeps batching out of the integrator
-comparison; no evidence from the isolated runs indicated a BDF semantic
-dependency on the legacy block size of 4. Testing `szbatch > 1` remains
-separate work. `source/xnet_evolve.F90` imports `solve_bdf` and dispatches
-`isolv == 3` to it, `source/net.F90` calls `bdf_init` for the same choice, and
-the normal root-level production build contains
-`xnet_integrate_bdf.o`. `source/xnet_controls.F90` replaces both input
-abundance- and temperature-change timestep limits with the effective value
-`1e10` for `isolv == 3`; the committed reference records that effective state.
-
-The maintained solver is Backward Differentiation Formula (BDF). Integration
-choice 3 selects BDF; the obsolete Bader-Deuflhard (BD) choice 2 is not built.
-The commented `Case (2)` in `source/xnet_evolve.F90` and the absent
-`xnet_integrate_bd.o` production object provide additional confirmation.
-
-Legacy ID 2 names `tnsn_torch47` and calls `do_test`, which concatenates
-`test/test_settings` and `test/Test_Problems/setup_tnsn_torch47`. The settings
-activate only zone 1, serial runtime network processing, Backward Euler, no
-screening, and no self-heating. The setup nevertheless retains ten identical
-`Data_torch47/ab_co` and `Test_Problems/th_sn1aflame` input pairs; the complete
-standalone control preserves all ten records while XNet consumes the first
-pair for the one active zone. Its ASCII history requests 14 selected species,
-but `net_diag01` records the complete ordered 47-species network from
-`test/Data_torch47/sunet`.
-
-The committed `cases/tnsn_torch47/control` changes only the two output roots
-by removing `Test_Results/` and the ten trajectory records by removing
-`Test_Problems/`. Numerical and physical controls, `Data_torch47`, abundance
-paths, repeated records, and the 14-species ASCII-history selection are
-unchanged. The case stages `sunet`, `netsu`, `netweak`, `netwinv`, and `ab_co`
-in a writable temporary `Data_torch47`. Runtime preprocessing generated
-`ab_blank`, `match_data`, `match_read`, `matr_shape`, `net_desc`, `net_diag`,
-`nets3`, `nets4`, `nuc_data`, and `sparse_ind` there without changing the
-tracked inputs. The required fresh outputs are `net_diag01`,
-`ev_tnsn_torch47_1`, and `ts_tnsn_torch47_1`.
-
-No tracked `test/Test_Problems/Results/net_diag_tnsn_torch47` exists in a
-clean checkout. The committed endpoint is therefore a characterization of the
-recorded build and inputs, not historical or independent scientific truth.
-
-### `batch_alpha`: serial zone-batching characterization
-
-The maintained `batch_alpha` case corresponds to ID 61 within legacy aggregate
-ID 60. The legacy driver maps ID 61 to `do_test_batch`, which concatenates
-`test/test_settings_batch` with `test/Test_Problems/setup_batch_alpha`; ID 62
-is the separate `batch_torch47` case. The former source-directory Makefile's
-`test_batch` target invoked ID 62, so that target is historical context rather
-than the definition of this regression.
-
-The committed standalone control preserves ID 61's 16 serial zones,
-`nzbatchmx = 4`, Backward Euler, self-heating, screening, weak reactions,
-runtime nuclear-data processing, alpha network, and 0.1-second target per
-zone. Its only edits remove `Test_Results/` from the history roots. It retains
-the legacy prefix rules: XNet expands `Data_alpha/ab_batch/ab_batch_` and
-`Test_Problems/th_batch/th_batch_` with two-digit global zone suffixes 01–16;
-the output roots similarly produce `ev_batch_alpha_01`–`_16` and
-`ts_batch_alpha_01`–`_16`.
-
-The case declares and safely stages the four alpha network inputs, all 16
-abundance files, all 16 trajectory files, and the Helmholtz table into an
-empty work directory. Nested relative destinations are allowed; traversal,
-absolute destinations, duplicates, missing sources, and replacement of an
-already staged destination are rejected. Preprocessing writes only into the
-isolated writable `Data_alpha` directory.
-
-`nzbatchmx` is the configured maximum zones per batch; `nzevolve` is
-`nzbatchmx * nthread`; `nzbatch` is the active count in the current batch;
-and `szbatch` is that batch's global starting zone, not the configured block
-size. `zb_lo` and `zb_hi` select a thread's local range in `nzevolve`, while
-`lzactive` masks inactive local slots. `net.F90` uses ceiling division for the
-batch count and maps a local index back to global zone number with
-`szbatch`. The permanent case therefore requires precisely four ordered
-diagnostic groups: zones 1–4, 5–8, 9–12, and 13–16. Each group has four
-ordered End/composition records, one matching four-row Counters table, and
-one delimited timer section. The parser rejects a sequence of one-zone groups
-as evidence for this case.
-
-End values are batch-level loop diagnostics, whereas the Counter values are
-per-zone solver counters. In the canonical run every End value is 605; TS
-counters repeat 553, 605, 1, and 573 by batch-local slot. They are recorded
-in the characterization reference but are not numerical gates and are not
-required to be equal. The four repeated input quartets (1/5/9/13,
-2/6/10/14, 3/7/11/15, and 4/8/12/16) had identical parsed endpoints in fresh
-canonical runs, so the runner requires exact endpoint equivalence as a
-state-leakage and association assertion.
-
-The committed reference is a serial-CPU characterization, not scientific
-validation. It records all 16 complete ordered 14-species endpoints,
-requested/achieved time, temperature, density, electron fraction, End and
-solver-counter diagnostics, source provenance, and hashes. It uses the
-existing `xnet-comparison-v1` exact policy for observed stable printed values,
-selected species, and complete-vector L1/L-infinity gates; L2 remains
-diagnostic-only. Normal execution only reads this reference.
-
-Implementation evidence also ran the same inputs at `nzbatchmx = 1` and 6.
-Block size 1 produced 16 singleton diagnostic groups and the same parsed
-endpoints; block size 6 produced exactly groups 1–6, 7–12, and 13–16, with no
-zones 17 or 18 and no inactive-slot records. These are temporary
-software-equivalence checks, not registered portability or scientific cases.
-Focused parser fixtures permanently cover the short final four-zone group.
-The results are limited to the tested default serial CPU configuration.
+`read_ts_file` supports native-endian four-byte sequential record markers and
+integers with eight-byte reals. It consumes the current `sqnu` scalar without
+adding it to the established ten-item return tuple. The five-scalar layout
+still written by `nse_slice` is recognized by its record length. Other compiler
+record conventions (including split subrecords), byte orders, and layouts are
+unsupported. `last=True` checks the headers, file-length alignment, and final
+record; it does not scan intervening step records. The ASCII reader follows
+the fixed widths in `xnet_output`, handles any selected species count, and
+exposes the two iteration counters as `I` and `t` in the structured data.
 
 ## Comparison policy and reference status
 
@@ -487,6 +318,276 @@ Timer exclusion is structural rather than line-count based: only a
 rows are removed. The first non-timer row ends the exclusion, so unrelated
 diagnostic content is not hidden.
 
+## NSE runtime-behavior coverage
+
+The suite includes exactly one complete ordinary NSE-initialized evolution. The
+`nse_sn160` case uses the tracked `th_frohlich2006_nse` trajectory, whose
+initial temperature exceeds the 8 GK threshold and whose subsequent evolution
+cools below it. The supplied `ab_ye49` file differs from the trajectory's
+initial `Ye = 0.55`. The runner therefore requires the production diagnostic
+marker `Initial abundances from NSE` in addition to the normal complete-state
+comparison; silently selecting the file state cannot satisfy the case.
+
+The standalone `xnse` test supplies three ordered density/temperature/Ye rows
+and checks their association with complete state and counter output. Two
+failure probes require nonzero status for malformed input and for a
+deliberately out-of-domain electron fraction that drives NSE nonconvergence.
+These checks cover program behavior and provide characterization evidence; they
+do not scientifically validate NSE physics or screening models.
+
+## Current limits and next cases
+
+These cases establish runtime and software-behavior checks plus narrow
+numerical characterization. They do not establish broad scientific validity,
+portability, performance benchmarking, CI suitability, or support for MPI,
+threading, accelerators, log-ft rates, or networks larger than SN160. NSE
+coverage is limited to direct software invariants, one ordinary unscreened
+trajectory characterization, and deterministic process behavior; it does not
+validate screened physics. BDF coverage is limited to the characterized
+`bdf_sn160` endpoint on the recorded optimized configuration.
+
+The self-heating comparisons cover final `net_diag01` endpoints only. They do
+not inspect the evolution history in `ev_*` or binary `ts_*` output. Binary
+time-series data would require a separate decoding and comparison study before
+they could affect regression pass/fail. The Torch47 and SN160 cases change
+endpoint coverage only; their larger `ev_*` and `ts_*` outputs remain required
+for freshness but are not parsed or compared.
+
+Per-zone importance selection changes only regression classification. It does
+not change XNet calculations, establish scientific validity, or extend the
+single-compiler and single-platform characterization evidence described above.
+
+## Historical inputs and characterization
+
+These expandable records describe the inputs and earlier reference-generation
+runs. Use [the current commands](#prerequisites-and-command) for today's build
+and test invocation; the historical commands below remain tied to their named
+source revisions.
+
+<details>
+<summary>Case inputs and legacy provenance</summary>
+
+## Case inputs and legacy provenance
+
+For every migrated case, `cases/<case>/controls.nml` is the maintained runtime
+input copied by the runner and read by XNet. The adjacent `control` file is a
+retained historical normalized-concatenation fixture; it is not copied or read
+by the runner. References whose input-inventory key is still named `control`
+bind the SHA-256 of the maintained `controls.nml` path, not the historical fixture.
+
+Legacy ID 1 in `test/test_xnet.sh` names `tnsn_alpha` and calls
+`do_test_small`, which historically concatenates `test/test_settings_small`
+and `test/Test_Problems/setup_tnsn_alpha` into `test/control`. It assumes the
+script is run from `test/`, defaults silently to `../source/xnetp` if no
+executable file argument is recognized, runs ten identical zones, reads
+`Data_alpha/ab_co` and `Test_Problems/th_sn1aflame`, and expects
+`net_diag01`, ten `ev_tnsn_alpha_*` ASCII histories, and ten
+`ts_tnsn_alpha_*` binary histories. The legacy driver moves only
+`net_diag01` into `Test_Results` for comparison.
+
+The retained `cases/tnsn_alpha/control` is the one-time historical concatenated
+input; the maintained `cases/tnsn_alpha/controls.nml` carries its runtime settings.
+Trailing whitespace was removed, and two deliberate path changes support
+isolated execution: the `Test_Results/` prefixes were removed from the ASCII
+and binary output roots, and each `Test_Problems/th_sn1aflame` path became
+`th_sn1aflame`. All numerical controls, ten zone inputs, the `Data_alpha`
+path, and the `Data_alpha/ab_co` paths are unchanged. The runner provides the
+adjusted paths in the isolated directory. Normal execution does no fragment
+concatenation.
+
+The Starkiller EOS initializes even though `tnsn_alpha` disables self-heating,
+so `tools/starkiller-helmholtz/helm_table.dat` is also an explicit required
+input. Before the serial abort path returned a nonzero status, a missing table
+could produce a fatal message, a partial `net_diag01`, and process status zero.
+The runner still requires all expected output and complete final records
+instead of relying on status or stderr keyword heuristics alone.
+
+Legacy ID 51 in `test/test_xnet.sh` names `heat_alpha` and calls
+`do_test_heat`, which historically concatenates `test/test_settings_heat` and
+`test/Test_Problems/setup_heat_alpha` into `test/control`. It enables screening
+and self-heating for six zones initialized from `Data_alpha/ab_co`. The zones
+use `th_co_burn_1` through `th_co_burn_6`, covering densities from
+`1.0e7` through `3.16227766e9 g/cm^3` and target times from 10 seconds through
+`1.0e-5` seconds. The legacy run expects `net_diag01`, six
+`ev_heat_alpha_1` through `ev_heat_alpha_6` ASCII histories, and six matching
+`ts_heat_alpha_1` through `ts_heat_alpha_6` binary histories. It moves only
+`net_diag01` for its warning-only comparison. No tracked historical
+`net_diag_heat_alpha` reference is present in a clean checkout.
+
+The retained `cases/heat_alpha/control` is the one-time historical concatenated
+input; the maintained `cases/heat_alpha/controls.nml` carries its runtime settings.
+Trailing whitespace was removed, the `Test_Results/` prefixes were removed
+from both output roots, and the six `Test_Problems/` prefixes were removed from
+the trajectory paths. All numerical controls, zone ordering, `Data_alpha`
+path, and abundance paths are unchanged. The runner stages the six adjusted
+trajectory paths in the isolated directory. XNet uses the number of digits in
+the largest zone number for output suffixes, so this six-zone case uses `_1`
+through `_6`, while the ten-zone `tnsn_alpha` case uses `_01` through `_10`.
+
+The paired SN160 study has separate cases for Backward Euler legacy ID 53,
+`heat_sn160`, and BDF legacy ID 54, `bdf_sn160`. Both remain members of
+aggregate self-heating ID 50. Each maintained integrator has its own
+characterization reference and tolerance policy; the paired comparison is
+diagnostic and does not make one integrator's execution history a requirement
+for the other.
+
+Legacy ID 53 calls `do_test_heat`, which concatenates
+`test/test_settings_heat` and `test/Test_Problems/setup_heat_sn160`. It runs
+six serial zones with weak reactions, screening, self-heating, runtime nuclear
+data processing, no neutrino reactions, `Data_SN160/ab_co`, and ordered
+trajectories `th_co_burn_1` through `th_co_burn_6`. The required fresh output
+is `net_diag01`, six `ev_heat_sn160_1` through `_6` ASCII histories, and six
+matching `ts_heat_sn160_1` through `_6` binary histories. The 14 species in the
+ASCII-output control do not limit the diagnostic: `net_diag01` records all 160
+species in the exact order of `test/Data_SN160/sunet`.
+
+The retained `cases/heat_sn160/control` is that one-time historical concatenation with
+trailing whitespace removed. Its only semantic-preserving path edits remove
+the `Test_Results/` prefixes from both output roots and the `Test_Problems/`
+prefixes from all six trajectories. Numerical controls, zone block size 1,
+zone order, `Data_SN160`, abundance paths, and requested ASCII species are
+unchanged. The case stages only `sunet`, `netsu`, `netweak`, `netwinv`, and
+`ab_co` into a writable temporary `Data_SN160`; generated preprocessing files
+never enter the tracked source directory. Screening and self-heating require
+the tracked `tools/starkiller-helmholtz/helm_table.dat`.
+
+The complete legacy control differences are:
+
+| Control | Backward Euler ID 53 | BDF ID 54 | Classification |
+| --- | ---: | ---: | --- |
+| Integration choice | `1` | `3` | BDF-required numerical behavior |
+| Maximum iterations per step | `5` | `10` | BDF-required numerical behavior |
+| Convergence-condition flag | `0` | `3` | BDF-required numerical behavior |
+| Lower abundance cutoff | `1e-30` | `1e-99` | BDF-required numerical behavior |
+| Legacy zone block size | `1` | `4` | batching normalization to `1` below |
+| ASCII/binary root | `heat_sn160` | `bdf_sn160` | output naming |
+
+Legacy ID 54 calls `do_test_bdf`, which concatenates
+`test/test_settings_bdf` and `test/Test_Problems/setup_bdf_sn160` once. The
+retained `cases/bdf_sn160/control` removes trailing whitespace, removes
+`Test_Results/` from both output roots, removes `Test_Problems/` from the six
+trajectory paths, and intentionally changes the zone block size from 4 to 1.
+The focused normalized-concatenation test permits exactly those path edits and
+the batching change. All six zones, their order, the five SN160 source inputs,
+`Data_SN160/ab_co`, the six trajectories, the EOS table, the 14 requested
+ASCII species, and all other physical and numerical controls are unchanged.
+The required fresh outputs are `net_diag01`, `ev_bdf_sn160_1` through `_6`,
+and `ts_bdf_sn160_1` through `_6`.
+
+The BDF iteration, convergence, and abundance-floor values are maintained
+solver behavior. Holding block size at 1 keeps batching out of the integrator
+comparison; no evidence from the isolated runs indicated a BDF semantic
+dependency on the legacy block size of 4. Testing `szbatch > 1` remains
+separate work. `source/xnet_evolve.F90` imports `solve_bdf` and dispatches
+`isolv == 3` to it, its `evolve_initialize` calls `bdf_initialize` for the same
+choice, and the normal root-level production build contains
+`xnet_integrate_bdf.o`. `source/xnet_controls.F90` replaces both input
+abundance- and temperature-change timestep limits with the effective value
+`1e10` for `isolv == 3`; the committed reference records that effective state.
+
+The maintained solver is Backward Differentiation Formula (BDF). Integration
+choice 3 selects BDF; the obsolete Bader-Deuflhard (BD) choice 2 is not built.
+`validate_xnet_controls` rejects any `isolv` other than 1 or 3, and the
+production build contains no `xnet_integrate_bd.o` object.
+
+Legacy ID 2 names `tnsn_torch47` and calls `do_test`, which concatenates
+`test/test_settings` and `test/Test_Problems/setup_tnsn_torch47`. The settings
+activate only zone 1, serial runtime network processing, Backward Euler, no
+screening, and no self-heating. The setup nevertheless retains ten identical
+`Data_torch47/ab_co` and `Test_Problems/th_sn1aflame` input pairs; the complete
+standalone control preserves all ten records while XNet consumes the first
+pair for the one active zone. Its ASCII history requests 14 selected species,
+but `net_diag01` records the complete ordered 47-species network from
+`test/Data_torch47/sunet`.
+
+The retained `cases/tnsn_torch47/control` changes only the two output roots
+by removing `Test_Results/` and the ten trajectory records by removing
+`Test_Problems/`. Numerical and physical controls, `Data_torch47`, abundance
+paths, repeated records, and the 14-species ASCII-history selection are
+unchanged. The case stages `sunet`, `netsu`, `netweak`, `netwinv`, and `ab_co`
+in a writable temporary `Data_torch47`. Runtime preprocessing generated
+`ab_blank`, `match_data`, `match_read`, `matr_shape`, `net_desc`, `net_diag`,
+`nets3`, `nets4`, `nuc_data`, and `sparse_ind` there without changing the
+tracked inputs. The required fresh outputs are `net_diag01`,
+`ev_tnsn_torch47_1`, and `ts_tnsn_torch47_1`.
+
+No tracked `test/Test_Problems/Results/net_diag_tnsn_torch47` exists in a
+clean checkout. The committed endpoint is therefore a characterization of the
+recorded build and inputs, not historical or independent scientific truth.
+
+### `batch_alpha`: serial zone-batching characterization
+
+The maintained `batch_alpha` case corresponds to ID 61 within legacy aggregate
+ID 60. The legacy driver maps ID 61 to `do_test_batch`, which concatenates
+`test/test_settings_batch` with `test/Test_Problems/setup_batch_alpha`; ID 62
+is the separate `batch_torch47` case. The former source-directory Makefile's
+`test_batch` target invoked ID 62, so that target is historical context rather
+than the definition of this regression.
+
+The retained standalone control preserves ID 61's 16 serial zones,
+`nzbatchmx = 4`, Backward Euler, self-heating, screening, weak reactions,
+runtime nuclear-data processing, alpha network, and 0.1-second target per
+zone. Its only edits remove `Test_Results/` from the history roots. It retains
+the legacy prefix rules: XNet expands `Data_alpha/ab_batch/ab_batch_` and
+`Test_Problems/th_batch/th_batch_` with two-digit global zone suffixes 01–16;
+the output roots similarly produce `ev_batch_alpha_01`–`_16` and
+`ts_batch_alpha_01`–`_16`.
+
+The case declares and safely stages the four alpha network inputs, all 16
+abundance files, all 16 trajectory files, and the Helmholtz table into an
+empty work directory. Nested relative destinations are allowed; traversal,
+absolute destinations, duplicates, missing sources, and replacement of an
+already staged destination are rejected. Preprocessing writes only into the
+isolated writable `Data_alpha` directory.
+
+`nzbatchmx` is the configured maximum zones per batch; `nzbatch` is the
+number of zones in the current standalone batch; and `szbatch` is that
+batch's first zone number. Per-zone work arrays hold one batch
+(`nzbatchmx` entries), with one copy per OpenMP thread. `lzactive` marks
+entries `1:nzbatch` active and masks the unused entries of a short batch.
+`net.F90` uses ceiling division for the batch count and maps batch position
+`izb` to standalone zone number `izone = szbatch + izb - 1`.
+The permanent case therefore requires precisely four ordered
+diagnostic groups: zones 1–4, 5–8, 9–12, and 13–16. Each group has four
+ordered End/composition records, one matching four-row Counters table, and
+one delimited timer section. The parser rejects a sequence of one-zone groups
+as evidence for this case.
+
+End values are batch-level loop diagnostics, whereas the Counter values are
+per-zone solver counters. In the canonical run every End value is 605; TS
+counters repeat 553, 605, 1, and 573 by batch-local slot. They are recorded
+in the characterization reference but are not numerical gates and are not
+required to be equal. The four repeated input quartets (1/5/9/13,
+2/6/10/14, 3/7/11/15, and 4/8/12/16) had identical parsed endpoints in fresh
+canonical runs, so the runner requires exact endpoint equivalence as a
+state-leakage and association assertion.
+
+The committed reference is a serial-CPU characterization, not scientific
+validation. It records all 16 complete ordered 14-species endpoints,
+requested/achieved time, temperature, density, electron fraction, End and
+solver-counter diagnostics, source provenance, and hashes. It uses the
+existing `xnet-comparison-v1` exact policy except for a `1e-13` allowance on
+selected values, printed sums, and complete-vector L1/L-infinity gates; L2
+remains diagnostic-only. The allowance records a hosted GNU serial observation:
+the repeated zones 2/6/10/14 print `ne20` and their mass-fraction sum one final
+decimal place below the macOS GNU 16.1.0 characterization, while all other
+reported values and batch associations agree. It is a printed-last-digit
+portability allowance, not a revised scientific endpoint. Normal execution
+only reads this reference.
+
+Implementation evidence also ran the same inputs at `nzbatchmx = 1` and 6.
+Block size 1 produced 16 singleton diagnostic groups and the same parsed
+endpoints; block size 6 produced exactly groups 1–6, 7–12, and 13–16, with no
+zones 17 or 18 and no inactive-slot records. These are temporary
+software-equivalence checks, not registered portability or scientific cases.
+Focused parser fixtures permanently cover the short final four-zone group.
+The results are limited to the tested default serial CPU configuration.
+
+</details>
+
+<details>
+<summary>SN160 Backward Euler characterization evidence</summary>
+
 ## SN160 Backward Euler characterization evidence
 
 No tracked `test/Test_Problems/Results/net_diag_heat_sn160` exists, and a
@@ -574,7 +675,7 @@ The required outputs totaled 30,663,926 bytes: 47,898 bytes for `net_diag01`,
 histories. Isolated preprocessing created `ab_blank`, `match_data`,
 `match_read`, `matr_shape`, `net_desc`, `net_diag`, `nets3`, `nets4`,
 `nuc_data`, and `sparse_ind`, totaling 847,933 bytes. The committed complete
-JSON reference is 52,447 bytes. Hashes for the control, five network sources,
+JSON reference is 52,447 bytes. Hashes for the maintained `controls.nml`, five network sources,
 six trajectories, and EOS table are recorded in the reference; the tracked
 inputs remained unchanged after the runs. The post-run ignored-file check
 was scoped to every repository input and case directory that the execution
@@ -620,6 +721,11 @@ creation or update path. After restoration and review fixes, the focused
 helpers passed 70 tests and the complete optimized suite passed 74 tests in
 4.94 seconds.
 
+</details>
+
+<details>
+<summary>SN160 Backward Differentiation Formula characterization evidence</summary>
+
 ## SN160 Backward Differentiation Formula characterization evidence
 
 No tracked `test/Test_Problems/Results/net_diag_bdf_sn160` exists. A
@@ -631,7 +737,7 @@ scientific validation.
 
 The reference was generated on 2026-08-05 from production and input revision
 `a8b64764a6d614f406da6c897e6b051fb3e1972d` on macOS 26.6 arm64 with GNU
-Fortran 16.1.0, Python 3.13.0, and pytest 9.1.1. The complete control is bound
+Fortran 16.1.0, Python 3.13.0, and pytest 9.1.1. The maintained `controls.nml` is bound
 by its SHA-256 hash in the reference. The following commands and executable
 path record that revision's historical build; they are not current build
 instructions:
@@ -656,8 +762,8 @@ only prose. `test_bdf_control_is_the_normalized_legacy_id_54_concatenation`
 forms the same `test_settings_bdf + setup_bdf_sn160` concatenation as
 `do_test_bdf`, strips trailing whitespace, applies the two isolated path
 normalizations, changes only the block-size line from 4 to 1, and requires an
-exact match with the committed control. The reference records SHA-256 hashes
-for that control, the five network sources, abundance input, six trajectories,
+exact match with the retained historical control. The reference records SHA-256 hashes
+for the maintained `controls.nml`, the five network sources, abundance input, six trajectories,
 and EOS table. It also records integration choice 3, the maintained solver
 identity, and the effective `changemx = changemxt = 1e10` state imposed by
 XNet.
@@ -773,6 +879,11 @@ execution histories expected characterization evidence, not evidence that
 either integrator is scientifically superior. Scientific interpretation of
 the endpoint differences remains a human-maintainer decision.
 
+</details>
+
+<details>
+<summary>Torch47 characterization evidence</summary>
+
 ## Torch47 characterization evidence
 
 The Torch47 reference was generated on 2026-08-05 from revision
@@ -824,41 +935,4 @@ declaration and shares the existing loader-free validation path. A TOML
 manifest would duplicate these values while adding schema and loading code, so
 all three cases remain registered directly in Python.
 
-## NSE runtime-behavior coverage
-
-The suite includes exactly one complete ordinary NSE-initialized evolution. The
-`nse_sn160` case uses the tracked `th_frohlich2006_nse` trajectory, whose
-initial temperature exceeds the 8 GK threshold and whose subsequent evolution
-cools below it. The supplied `ab_ye49` file differs from the trajectory's
-initial `Ye = 0.55`. The runner therefore requires the production diagnostic
-marker `Initial abundances from NSE` in addition to the normal complete-state
-comparison; silently selecting the file state cannot satisfy the case.
-
-The standalone `xnse` test supplies three ordered density/temperature/Ye rows
-and checks their association with complete state and counter output. Two
-failure probes require nonzero status for malformed input and for a
-deliberately out-of-domain electron fraction that drives NSE nonconvergence.
-These checks cover program behavior and provide characterization evidence; they
-do not scientifically validate NSE physics or screening models.
-
-## Current limits and next cases
-
-These cases establish runtime and software-behavior checks plus narrow
-numerical characterization. They do not establish broad scientific validity,
-portability, performance benchmarking, CI suitability, or support for MPI,
-threading, accelerators, log-ft rates, or networks larger than SN160. NSE
-coverage is limited to direct software invariants, one ordinary unscreened
-trajectory characterization, and deterministic process behavior; it does not
-validate screened physics. BDF coverage is limited to the characterized
-`bdf_sn160` endpoint on the recorded optimized configuration.
-
-The self-heating comparisons cover final `net_diag01` endpoints only. They do
-not inspect the evolution history in `ev_*` or binary `ts_*` output. Binary
-time-series data would require a separate decoding and comparison study before
-they could affect regression pass/fail. The Torch47 and SN160 cases change
-endpoint coverage only; their larger `ev_*` and `ts_*` outputs remain required
-for freshness but are not parsed or compared.
-
-Per-zone importance selection changes only regression classification. It does
-not change XNet calculations, establish scientific validity, or extend the
-single-compiler and single-platform characterization evidence described above.
+</details>

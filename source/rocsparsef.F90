@@ -3,7 +3,9 @@
 ! this file contains the module defining fortran interfaces for the rocSPARSE library
 !***************************************************************************************************
 
-module rocsparsef
+#include "xnet_macros.fh"
+
+module xnet_rocsparsef
   !-------------------------------------------------------------------------------------------------
   ! Interface to rocSPARSE routines
   !-------------------------------------------------------------------------------------------------
@@ -14,6 +16,6 @@ module rocsparsef
     rocsparse_dgthr
 
   type(c_ptr) :: rocsparse_handle
-  !$omp threadprivate(rocsparse_handle)
+  !XOMP threadprivate(rocsparse_handle)
 
-end module rocsparsef
+end module xnet_rocsparsef

@@ -928,8 +928,12 @@ def test_openmp_device_pointer_helpers_query_mapped_addresses() -> None:
         check=False,
     )
     assert completed.returncode == 0, completed.stderr
-    assert completed.stdout.count("omp_get_mapped_ptr( C_LOC( a )") == 3
-    assert "use_device_ptr" not in completed.stdout
+    device_source = "".join(completed.stdout.lower().split())
+    for helper in ("dev_ptr_int", "dev_ptr_dp", "dev_ptr_cptr"):
+        body = device_source.split(f"function{helper}(a)", 1)[1]
+        body = body.split(f"endfunction{helper}", 1)[0]
+        assert f"{helper}=omp_get_mapped_ptr(c_loc(a),omp_get_default_device())" in body
+    assert "use_device_ptr" not in device_source
 
 
 def test_supported_gpu_batched_factor_and_solve_paths() -> None:
@@ -1017,9 +1021,17 @@ def test_supported_gpu_batched_factor_and_solve_paths() -> None:
             jacobian_command, capture_output=True, text=True, check=False
         )
         assert jacobian.returncode == 0, jacobian.stderr
-        assert "LinearSolveBatched_GPU" in jacobian.stdout
-        assert "LUDecompBatched_GPU" in jacobian.stdout
-        assert "LUBksubBatched_GPU" in jacobian.stdout
+        jacobian_source = "".join(jacobian.stdout.lower().split()).replace("&", "")
+        for routine, gpu_call in (
+            ("jacobian_solve", "linearsolvebatched_gpu"),
+            ("jacobian_decomp", "ludecompbatched_gpu"),
+            ("jacobian_bksub", "lubksubbatched_gpu"),
+        ):
+            body = jacobian_source.split(f"subroutine{routine}(", 1)[1]
+            body = body.split(f"endsubroutine{routine}", 1)[0]
+            assert f"call{gpu_call}(" in body
+            if routine == "jacobian_decomp":
+                assert ("callstream_sync(stream)" in body) == ("XNET_LA_ROCM" in macros)
         assert "StridedBatched_GPU" not in jacobian.stdout
         assert "ROCM_Strided" not in jacobian.stdout
 
@@ -1031,7 +1043,6 @@ def test_supported_gpu_batched_factor_and_solve_paths() -> None:
     jacobian_text = (
         repository / "source" / "xnet_jacobian_dense.F90"
     ).read_text(encoding="utf-8")
-    assert "XNET_LA_ROCM" not in jacobian_text
     assert "XNET_LA_ONEMKL" not in jacobian_text
 
 
