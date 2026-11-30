@@ -104,6 +104,13 @@ result.
 
 ## Controls reference
 
+Integers are default `Integer`; reals are `Real(dp)`. Ratios and tolerances
+are dimensionless unless stated. "BE" is Backward Euler (`isolv=1`), "BDF" is
+the variable-order Gear method (`isolv=3`). Library callers set the same
+fields in `xnet_controls_t`; the
+[library API guide](library-api.md#controls-in-the-library) lists the fields that
+behave differently there.
+
 **Problem and network**
 
 | Control | Default | Meaning |

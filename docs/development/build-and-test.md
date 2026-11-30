@@ -101,21 +101,25 @@ The exact opt-in component and same-source dense comparison commands are in
 
 ## Platform status
 
-| Configuration | Current status |
-| --- | --- |
-| GNU serial | The maintained serial regression suite passed in the optimized GNU configuration (194 pytest tests), and the component suite passed in both OPT and DEBUG configurations during the staged sequence on macOS arm64 with GNU Fortran 16.2.0. This is not a general cross-platform claim. |
-| GNU MPI and OpenMP | Serial, two-rank MPI, and two-thread OpenMP results agreed on the ten-zone qualification problem on macOS arm64 with GNU Fortran 16.2.0 and Open MPI 5.0.10. This checks the selected functional and numerical behavior, not scaling, multi-node placement, binding performance, or hybrid MPI+OpenMP execution. |
-| Frontier HIP/ROCm OpenMP offload | The accepted source `64951196032bf4622ee6c887323db33cf1de5beb`, included in this tree, passed Frontier job `5512553` on one MI250X with CPE 25.09, Cray Fortran 20.0.0, ROCm 6.4.2, hipfort 6.4.2, OpenMP target offload, Starkiller EOS, dense solver, and MPI off. The device-probe maximum residual was `3.552713678800501e-17` against a `1e-12` limit. The ten-zone partial batch and six-zone `heat_sn160` comparisons passed; the latter's maximum numerical-limit fraction was `0.16072834133922473`, with nonzero neutrino loss in every zone. CPE 26.03 with ROCm 7.0.2 encountered a hipfort/rocBLAS link incompatibility and is not qualified. |
-| Perlmutter CUDA/OpenACC | Supplemental evidence for the same accepted source passed Perlmutter job `58588659` on one A100-SXM4-80GB with NVHPC 26.5, PrgEnv-nvidia 8.7.0, CUDA 13.2, OpenACC, and the cuBLAS pointer-array batched solve. Device-probe residuals were zero. The ten-zone partial batch and `heat_sn160` comparisons passed; the latter's maximum numerical-limit fraction was `0.07912200248018902`, with nonzero neutrino loss in every zone. This evidence applies only to that tested configuration. |
-| Other host names | Use the generic machine defaults unless `MACHINE` or other build variables are supplied explicitly. |
+| Configuration | Compiler, runtime and hardware | Checked result and limits |
+| --- | --- | --- |
+| GNU serial | GNU Fortran 16.2.0; macOS arm64 | Optimized serial regressions and OPT/DEBUG component suites passed during the staged sequence. Other platforms are not established by these runs. |
+| GNU MPI and OpenMP | GNU Fortran 16.2.0, Open MPI 5.0.10; macOS arm64 | Serial, two-rank MPI and two-thread OpenMP results agreed on the ten-zone problem. Scaling, multi-node placement, binding performance and hybrid MPI+OpenMP were not checked. |
+| Frontier HIP/OpenMP target | Cray Fortran 20.0.0, CPE 25.09, ROCm/hipfort 6.4.2; one MI250X | Device probe, ten-zone partial batch and six-zone `heat_sn160` comparisons passed. CPE 26.03 with ROCm 7.0.2 had a hipfort/rocBLAS link incompatibility and is not qualified. |
+| Perlmutter CUDA/OpenACC | NVHPC 26.5, PrgEnv-nvidia 8.7.0, CUDA 13.2; one A100-SXM4-80GB | Device probe, ten-zone partial batch and `heat_sn160` comparisons passed using the cuBLAS pointer-array batched solve. Applies only to this tested configuration. |
 
-The exact commands, source revision, and any launcher-specific options belong
-in the issue or pull-request evidence for each run. A successful build alone
-does not establish runtime or numerical agreement.
+The accelerator rows used Starkiller EOS, the dense solver and MPI off at
+source `64951196032bf4622ee6c887323db33cf1de5beb`. Upstream staging merge
+`1f41d9be38f8d3f171b1cc37f9977a3e815a53ad` has the same source tree. The
+[public run record](https://github.com/jaharris87/XNet/issues/101#issuecomment-5745080421)
+links the reviewed source and records both jobs, probe residuals and numerical
+comparison results. Both `heat_sn160` checks returned nonzero neutrino loss
+in every zone.
 
-The Frontier and Perlmutter runs used source
-`64951196032bf4622ee6c887323db33cf1de5beb`. Upstream staging merge
-`1f41d9be38f8d3f171b1cc37f9977a3e815a53ad` has the same source tree.
+For other host names, use the generic machine defaults unless `MACHINE` or
+other build variables are supplied explicitly. The commands, source revision
+and launcher options belong in the issue or PR for each run. A successful
+build alone does not establish runtime or numerical agreement.
 
 The accelerator checks above do not establish performance, scaling,
 multi-GPU or MPI+GPU behavior, BDF numerical behavior, other GPU generations,
@@ -129,6 +133,38 @@ example:
 make --no-print-directory print-CMODE
 make --no-print-directory print-MATRIX_SOLVER
 ```
+
+## Perlmutter NVIDIA CPU OpenMP stack workaround
+
+For Perlmutter NVIDIA/LibSci dense CPU OpenMP runs, set this in the launch
+environment before starting the process:
+
+```sh
+export OMP_STACKSIZE=16M
+```
+
+This is the [maintainer-selected tested workaround](https://github.com/jaharris87/XNet/issues/192#issuecomment-6805620878),
+not a measured minimum or a project-wide build or runtime default. The tested
+configuration used NVHPC 26.5, PrgEnv-nvidia 8.7.0, CPE and LibSci 26.03,
+`EOS=STARKILLER`, `MATRIX_SOLVER=dense`, `OPENMP_MODE=ON`, and MPI/GPU off.
+The [single-case diagnostic](https://github.com/jaharris87/XNet/issues/192#issuecomment-6784278301)
+and [#195's full CPU suite at `b8607a4e`](https://github.com/jaharris87/XNet/pull/195#issuecomment-6786074563)
+completed with this setting; the latter completed all 28 commands, including
+serial/two/four-worker comparisons, histories, failures and lifecycle checks.
+The later [worker-storage candidate checks at `2d74d79c`](https://github.com/jaharris87/XNet/pull/204#issuecomment-6965021134)
+completed all 38 public CPU/GPU processes with this host-worker setting.
+Their numerical comparisons and [maintainer dispositions](https://github.com/jaharris87/XNet/pull/204#issuecomment-7017135890)
+remain specific to the recorded inputs, sources and configurations; completion
+does not mean that every historical-reference comparison passed.
+
+[`OMP_STACKSIZE`](https://www.openmp.org/spec-html/5.1/openmpse63.html) controls
+stacks for threads created by the OpenMP runtime, not the initial thread's
+process-stack limit. Check and record that limit separately (`ulimit -s` in
+Bash); increasing the process-stack limit does not replace this worker-stack
+setting. This host-worker workaround is not a GPU device-stack setting. The
+original timeout and LibSci fault remain under [#192](https://github.com/jaharris87/XNet/issues/192);
+the successful runs do not establish their full cause or explain private
+application failures.
 
 ## Configuration changes and clean builds
 
@@ -169,8 +205,23 @@ defaults unchanged. The main selection variables include:
 - `MATRIX_SOLVER` for the Jacobian and linear solver implementation;
 - `EOS` for the equation-of-state implementation.
 
+OpenMP target GPU builds require `OPENMP_MODE=OFF` for both the standalone
+programs and the library. Make rejects `GPU_MODE=ON`, `OPENMP_OL_MODE=ON` and
+`OPENMP_MODE=ON` together. Host parallel regions and threadprivate declarations use the `XOMP` sentinel in
+`xnet_macros.fh`, enabled by `XNET_OMP` when `OPENMP_MODE=ON`; accelerator
+directives use `XDIR` independently. With `OPENMP_MODE=OFF`, XNet's host teams
+and threadprivate state are disabled even when the compiler enables OpenMP
+for target offload. The application may use OpenMP elsewhere. CPU batch
+threading and CUDA/OpenACC selection remain separate.
+
 Each selected path requires its compiler, headers, libraries, and runtime.
 Validate support and numerical behavior for the exact combination used.
+
+The bundled external HELMHOLTZ provider uses shared COMMON-block storage and
+does not support concurrent XNet calls. Make rejects `EOS=HELMHOLTZ` with
+`OPENMP_MODE=ON`. Use `OPENMP_MODE=OFF` to serialize XNet calls; the host
+application may still use OpenMP for unrelated work. `EOS=STARKILLER` supports
+XNet's CPU OpenMP mode.
 
 ## Production and utility targets
 
@@ -190,6 +241,12 @@ make -j xnse
 `xinab` and `xnet_gpu` are unsupported and fail early; accelerator builds use
 `xnet` with explicit supported selectors. Target presence records a build
 recipe, not a support claim.
+
+`make -j libxnet` builds `lib/libxnet.a`, module files, and `xnet-config.mk`
+under the selected build directory. The archive excludes the standalone and
+utility main programs. See [the Fortran library API guide](../library-api.md) for the public API,
+tested configurations, data conventions, external linking, and the remaining
+fatal error paths.
 
 ## Focused component and executable tests
 
@@ -232,25 +289,25 @@ python3 -m pytest test/regression \
 
 The suite runs `xnet` and `xnse` as external programs in isolated temporary
 directories. It checks direct process status, required output, parsed
-diagnostics, and numerical comparisons with stated limits. Its current 194
-pytest tests include runner, parsing, and effectiveness checks as well as the
-physical regression scenarios; they are not 194 separate scientific cases.
+diagnostics, and numerical comparisons with stated limits. The pytest suite
+includes runner, parsing, and effectiveness checks as well as the physical
+regression scenarios; these are not all separate scientific cases.
 This evidence does not by itself establish scientific validity or portability.
 See `test/regression/README.md` for the case definitions, requirements,
 timeouts, reference provenance, and comparison policy.
 
 ## Runtime inputs
 
-The stand-alone driver reads a file named `control` from its working directory.
-`source/xnet_controls.F90` locates labeled blocks and reads the values within
-each block in a specific order. Ordering and format changes can affect existing
-inputs.
+The stand-alone driver reads `controls.nml` from its working directory. Its
+`xnet_controls` namelist, compiled defaults, layering rules, and migration from
+historical controls are documented in
+[running standalone XNet](../running-xnet.md). The driver does not
+select the former positional `control` parser.
 
-Legacy problems assemble a control file by joining a `test/test_settings*`
-file with a matching `test/Test_Problems/setup_*` file. The setup file refers
-to thermodynamic trajectories, initial abundances, and nuclear data under
-`test/Data_*`. Source code remains authoritative for the values read and their
-meaning.
+Historical problems retain their source inputs for provenance, but maintained
+pytest cases stage committed `controls.nml` files. The configuration refers to
+thermodynamic trajectories, initial abundances, and nuclear data under
+`test/Data_*`. Source code remains authoritative for values and behavior.
 
 `test/Data_*` directories contain pre-built nuclear networks. Network
 preprocessing work should identify whether these tracked files are inputs,
@@ -258,9 +315,11 @@ generated results, or comparison data before changing them.
 
 ## Legacy shell test drivers
 
-The older shell drivers remain useful for investigation and historical problem
-runs, but they are secondary to the maintained pytest suite and have unreliable
-pass/fail reporting.
+The older shell drivers are historical recipe producers: they assemble
+positional `control` files, which the current executable does not read. Use the
+[offline converter](../running-xnet.md#converting-v8-ascii-controls) to
+migrate an assembled input; conversion alone does not validate a physical run.
+The drivers also have unreliable pass/fail reporting.
 
 `test/test_xnet.sh`:
 

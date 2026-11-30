@@ -19,8 +19,14 @@ GPU_LAPACK_VER ?= CUBLAS
 OPENACC_MODE ?= OFF
 OPENMP_OL_MODE ?= OFF
 
-# STARKILLER, BAHCALL, or HELMHOLTZ.
+# STARKILLER, BAHCALL, HELMHOLTZ, or EXTERNAL (libxnet only).
 EOS ?= STARKILLER
+# EXTERNAL uses a supplied free-form module xnet_eos_interface for thermodynamics;
+# XNet keeps composition moments, screening, scratch, and unit conversions.
+# The host builds its EOS modules first and owns their initialization,
+# cleanup, and link dependencies.
+# EOS_SOURCE = /path/to/xnet_eos_interface.F90
+# EOS_MODULE_DIR = /path/to/host/modules
 # dense, MA41, MA48, or the oneMKL implementation PARDISO_MKL.
 MATRIX_SOLVER ?= dense
 

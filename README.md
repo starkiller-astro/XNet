@@ -6,12 +6,17 @@ species set using implicit Backward Euler or Gear BDF integration and
 selectable dense or sparse linear-algebra backends, across laptops, multicore
 CPUs (MPI and OpenMP), and GPUs (CUDA/OpenACC and HIP/OpenMP target).
 
-The standalone programs support post-processing calculations:
+XNet supports two primary workflows:
 
 - **Standalone post-processing** with `xnet`, driven by `controls.nml` for
   thermodynamic trajectories such as Lagrangian tracer-particle histories.
   The build also provides `xnse` for NSE calculations and `net_setup` for
   preparing networks.
+- **Embedded library integration** (`libxnet` and the `xnet_api` Fortran
+  module), for multiphysics codes such as CHIMERA and Flash-X.
+
+See the [v9 release notes and migration guide](docs/v9-release-notes.md) for
+what changed since v8.0, migration steps, and checked platform limits.
 
 ## Building XNet
 
@@ -62,10 +67,27 @@ with `tools/convert_control.py`, see
 [runtime configuration](docs/running-xnet.md) and the
 [annotated alpha-network example](test/regression/cases/tnsn_alpha/controls.nml).
 
+## Embedding XNet as a Fortran Library
+
+Build the static archive, compiler-specific module files, and exported build
+configuration (`xnet-config.mk`):
+
+```bash
+make -j libxnet
+```
+
+Application code imports `xnet_api` and links using `xnet-config.mk`. See the
+[Fortran library API guide](docs/library-api.md) for a complete CPU
+quickstart, OpenMP batch threading, GPU device-array burns, custom EOS
+integration, NSE queries, and error-handling rules.
+
 ## Documentation Map
 
 - **Standalone users:** [runtime configuration](docs/running-xnet.md),
+  [v9 release notes](docs/v9-release-notes.md),
   [annotated `controls.nml`](test/regression/cases/tnsn_alpha/controls.nml)
+- **Application developers:** [Fortran library API guide](docs/library-api.md),
+  [v9 release notes](docs/v9-release-notes.md)
 - **Building and testing:** `Makefile.opt`,
   [build and test guidance](docs/development/build-and-test.md)
 - **Contributors and maintainers:**
