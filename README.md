@@ -15,7 +15,7 @@ XNet supports two primary workflows:
 - **Embedded library integration** (`libxnet` and the `xnet_api` Fortran
   module), for multiphysics codes such as CHIMERA and Flash-X.
 
-See the [v9 release notes and migration guide](docs/v9-release-notes.md) for
+See the [v9 release notes and migration guide](doc/v9-release-notes.md) for
 what changed since v8.0, migration steps, and checked platform limits.
 
 ## Building XNet
@@ -39,7 +39,7 @@ MPI/OpenMP, accelerator, non-default EOS, and non-default matrix-solver
 choices. Each build directory's `config.txt` rejects reuse if other settings
 change; use `BUILD_NAME` or `BUILD_DIR` to choose a custom location. See
 `Makefile.opt` for the main build options and
-[build and test guidance](docs/development/build-and-test.md) for platform
+[build and test guidance](doc/development/build-and-test.md) for platform
 recipes and test targets.
 
 ## Standalone Quickstart
@@ -64,7 +64,7 @@ ln -s "$xnet_root/tools/starkiller-helmholtz/helm_table.dat" "$run_dir/helm_tabl
 
 For input fields, layered `include_files`, and migrating v8 `control` files
 with `tools/convert_control.py`, see
-[runtime configuration](docs/running-xnet.md) and the
+[runtime configuration](doc/running-xnet.md) and the
 [annotated alpha-network example](test/regression/cases/tnsn_alpha/controls.nml).
 
 ## Embedding XNet as a Fortran Library
@@ -77,21 +77,21 @@ make -j libxnet
 ```
 
 Application code imports `xnet_api` and links using `xnet-config.mk`. See the
-[Fortran library API guide](docs/library-api.md) for a complete CPU
+[Fortran library API guide](doc/library-api.md) for a complete CPU
 quickstart, OpenMP batch threading, GPU device-array burns, custom EOS
 integration, NSE queries, and error-handling rules.
 
 ## Documentation Map
 
-- **Standalone users:** [runtime configuration](docs/running-xnet.md),
-  [v9 release notes](docs/v9-release-notes.md),
+- **Standalone users:** [runtime configuration](doc/running-xnet.md),
+  [v9 release notes](doc/v9-release-notes.md),
   [annotated `controls.nml`](test/regression/cases/tnsn_alpha/controls.nml)
-- **Application developers:** [Fortran library API guide](docs/library-api.md),
-  [v9 release notes](docs/v9-release-notes.md)
+- **Application developers:** [Fortran library API guide](doc/library-api.md),
+  [v9 release notes](doc/v9-release-notes.md)
 - **Building and testing:** `Makefile.opt`,
-  [build and test guidance](docs/development/build-and-test.md)
+  [build and test guidance](doc/development/build-and-test.md)
 - **Contributors and maintainers:**
-  [architecture overview](docs/development/architecture-overview.md),
+  [architecture overview](doc/development/architecture-overview.md),
   [Fortran formatting guidelines](doc/XNet_Formatting_Guidelines.md)
 
 ## Scientific Background

@@ -23,7 +23,7 @@ Choose the remaining checks by execution model:
 | Hosted CI | [GNU workflow coverage and log limits](#hosted-ci). |
 
 The normal `test` target also extracts `Program quickstart` from the Fortran
-fence in the [library guide](../../docs/library-api.md), compiles it
+fence in the [library guide](../../doc/library-api.md), compiles it
 with `xnet-config.mk`, and runs it with copies of the four documented alpha
 ASCII inputs. Missing, duplicate or incomplete examples fail selection. Its
 owned runs and process log are under `BUILD_DIR/quickstart-runs/`; the guide's
@@ -282,7 +282,7 @@ running the target inside the approved compute allocation:
 export OMP_STACKSIZE=16M
 ```
 
-The [Perlmutter stack guidance](../../docs/development/build-and-test.md#perlmutter-nvidia-cpu-openmp-stack-workaround)
+The [Perlmutter stack guidance](../../doc/development/build-and-test.md#perlmutter-nvidia-cpu-openmp-stack-workaround)
 records the tested NVHPC/CPE/LibSci versions, the separate initial-thread
 process-stack limit and pending current-candidate checks. `16M` is a tested
 workaround value, not a measured minimum or a global default.
