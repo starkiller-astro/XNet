@@ -7,8 +7,9 @@ runs now read a validated namelist, `controls.nml`, instead of the positional
 and BDF integration, CPU OpenMP batches, CUDA/OpenACC and HIP/OpenMP-target
 execution remain available within the limits below.
 
-The release candidate and its outstanding decisions are tracked in
-[issue #132](https://github.com/jaharris87/XNet/issues/132).
+The [v9 validation record](https://github.com/jaharris87/XNet/issues/132#issuecomment-7284252984)
+lists the checked source versions, configurations and remaining limits.
+Release publication is tracked in [issue #126](https://github.com/jaharris87/XNet/issues/126).
 
 ## Upgrading standalone runs
 

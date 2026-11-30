@@ -1,4 +1,12 @@
-# XNet v9: goals and remaining work
+# XNet v9 development record
+
+The maintainer accepted development `40c45556` as v9 on November 30, 2026.
+The selected interface, application, measurement and audit work is complete;
+the [final validation record](https://github.com/jaharris87/XNet/issues/132#issuecomment-7284252984)
+preserves the checked sources, configurations and limits. Upstream integration
+and release publication remain under [#126](https://github.com/jaharris87/XNet/issues/126).
+The sequence below records the development work and its original measurement
+sources; it is not a new test or measurement campaign.
 
 XNet v9 should make the reaction network easier to use both as a standalone
 program and from CHIMERA and Flash-X. The application-facing work should let
@@ -24,15 +32,15 @@ The starting CPU/GPU measurements use source and inputs from
 that comparison source. See [#126](https://github.com/jaharris87/XNet/issues/126)
 for current implementation status.
 
-| Work | Public implementation and records | Required for v9 |
+| Work | Public implementation and records | Completed result / retained scope |
 | --- | --- | --- |
 | [#128: configuration](https://github.com/jaharris87/XNet/issues/128) | Merged controls, programmatic configuration and standalone namelists | Preserve configuration and input migration behavior |
 | [#127](https://github.com/jaharris87/XNet/issues/127) / [#131 stage A](https://github.com/jaharris87/XNet/issues/131): starting measurements | Complete and accepted on both facilities; source and results below | Reuse these records; do not repeat stage A |
-| [#129: application interface](https://github.com/jaharris87/XNet/issues/129) | Library/API, CPU batch calls, GPU resources, shared lifecycle and worker storage [#204](https://github.com/jaharris87/XNet/pull/204) are merged, together with the selected-stop correction [#209](https://github.com/jaharris87/XNet/pull/209) | Reuse the [component checks and numerical dispositions](https://github.com/jaharris87/XNet/pull/204#issuecomment-7017135890); finish the application and release decisions below |
-| [#130: CHIMERA and Flash-X](https://github.com/jaharris87/XNet/issues/130) | Published comparisons and their source/configuration limits are recorded in the issue | Complete the selected CPU comparisons and actual NVIDIA/OpenACC application execution with native EOS; check application energy policy and resource ownership |
+| [#129: application interface](https://github.com/jaharris87/XNet/issues/129) | Library/API, CPU batch calls, GPU resources, shared lifecycle and worker storage [#204](https://github.com/jaharris87/XNet/pull/204) are merged, together with the selected-stop correction [#209](https://github.com/jaharris87/XNet/pull/209) | Complete; retain the [component checks and numerical dispositions](https://github.com/jaharris87/XNet/pull/204#issuecomment-7017135890) |
+| [#130: CHIMERA and Flash-X](https://github.com/jaharris87/XNet/issues/130) | Published comparisons and their source/configuration limits are recorded in the issue | Selected CPU and actual NVIDIA/OpenACC application cases with native EOS are complete and accepted; retain their energy-policy and resource-ownership limits |
 | [#171](https://github.com/jaharris87/XNet/issues/171) / [#181](https://github.com/jaharris87/XNet/issues/181): numerical corrections | Screening #175 and accepted-composition Ye #182 are merged | Preserve their recorded numerical decisions and check affected behavior in the candidate |
-| [#131 stage B](https://github.com/jaharris87/XNet/issues/131): application measurements | Six full application workloads and one/two/four CPU workers are selected | Report setup/burn costs, repetitions, variability and numerical comparisons using existing timers |
-| [#132: candidate and release](https://github.com/jaharris87/XNet/issues/132) | Governs the combined candidate, support and release decisions | Present a named source, applicable checks on both facilities, documentation and remaining defects to the maintainer |
+| [#131 stage B](https://github.com/jaharris87/XNet/issues/131): application measurements | Six application workloads with one/two/four CPU workers | Complete and accepted; published tables retain repetitions, timer windows and numerical comparisons |
+| [#132: candidate and release](https://github.com/jaharris87/XNet/issues/132) | Combined source, both facilities, documentation and audit follow-ups checked | Complete; maintainer accepted v9, with publication tracked in #126 |
 
 The CPU results are in the
 [#127 measurement summary](https://github.com/jaharris87/XNet/issues/127#issuecomment-6371001835).
@@ -41,7 +49,7 @@ They are combined with the completed network-size GPU measurements in
 which passed [independent review](https://github.com/jaharris87/XNet/issues/131#issuecomment-6420561047).
 The earlier #149/#152 smoke tests remain separate execution checks, not the
 source of those GPU timings. No additional stage A collection is planned.
-The remaining work is organized into four milestones in [#132](https://github.com/jaharris87/XNet/issues/132):
+The completed work follows four milestones in [#132](https://github.com/jaharris87/XNet/issues/132):
 component handoff, application checks, stage B measurements and the candidate.
 Complete applicable checks once and reuse them when the relevant source and
 configuration are unchanged; a merge-commit hash alone does not require a
@@ -52,7 +60,7 @@ whole new collection.
 The maintainer accepted #127's reduced CPU collection and MA48 deferral and
 authorized closure on 2026-10-23. The matched GPU collection is also complete
 as stage A of #131; the resulting-code and application measurements are
-stage B and remain open. Keep both starting collections rather than
+the completed stage B collection. Keep both starting collections rather than
 repeating them as additional smoke tests.
 
 All selected CPU/GPU runs use source and inputs from development commit
@@ -186,7 +194,7 @@ The original timeout/LibSci fault, IEEE warnings and large affinity report
 remain under [#192](https://github.com/jaharris87/XNet/issues/192);
 GPU-library success does not cover the CPU caller or explain those failures.
 
-The remaining implementation has separate scopes. [#184](https://github.com/jaharris87/XNet/issues/184)
+The lifecycle and storage implementation has separate scopes. [#184](https://github.com/jaharris87/XNet/issues/184)
 is implemented by merged [#191](https://github.com/jaharris87/XNet/pull/191):
 common standalone/API initialization and cleanup stay in their existing
 modules, including provider-specific Jacobian finalization. Its checks retain
@@ -207,8 +215,8 @@ Important v9 worker/zone-storage work in [#185](https://github.com/jaharris87/XN
 follows the lifecycle work. The maintainer
 [selected per-worker plain allocations with conditional OpenMP THREADPRIVATE ownership](https://github.com/jaharris87/XNet/issues/185#issuecomment-6781708708);
 the implementation and its source-specific compiler/runtime comparisons are
-in [#204](https://github.com/jaharris87/XNet/pull/204). This remains required
-for v9; component handoff and release acceptance are separate decisions.
+in [#204](https://github.com/jaharris87/XNet/pull/204). The completed component
+checks and numerical dispositions are preserved in its handoff.
 [#186](https://github.com/jaharris87/XNet/issues/186) requests arbitrary
 species-order preparation and fill-in assessment. The maintainer
 [deferred it until after v9.0](https://github.com/jaharris87/XNet/issues/186#issuecomment-6800308199);
@@ -227,15 +235,15 @@ inputs and native SFHo tabulated EOS; its deprecated non-tabular EOS mode is
 outside this v9 integration. Flash-X retains its native thermodynamics and
 uses public XNet ECSN350 for the selected 350-species case.
 
-Actual application GPU execution is required for v9. The selected integration
-is NVIDIA/OpenACC; public HIP library checks do not establish HIP execution
+Actual application GPU execution was required and completed for the selected
+NVIDIA/OpenACC integration; public HIP library checks do not establish HIP execution
 of either private application. Compile/link success alone does not establish
 application GPU completion.
 
-Complete the remaining checks against each intended support claim. Check
-species ordering, units, normalization, masks and partial batches,
-prior timesteps, counters, self-heating, neutrino losses, and the application's
-energy responsibilities where applicable. Check repeated initialization/use/
+The checks and their limits are recorded in #130 for species ordering, units,
+normalization, masks and partial batches, prior timesteps, counters,
+self-heating, neutrino losses and application energy responsibilities.
+Check repeated initialization/use/
 finalization and ownership. Test each GPU integration mode actually claimed;
 standalone GPU success does not establish caller-owned GPU support. Multiple
 host MPI ranks using a serial library do not establish MPI-enabled embedding.
@@ -306,11 +314,11 @@ executables, inputs and environments on both facilities, or obtain a named
 maintainer-approved exception. Performance measurements do not replace these
 correctness checks.
 
-Temporary facility unavailability does not waive the corresponding checks.
-There is no final release candidate. Resolve or obtain maintainer dispositions
-for the remaining implementation, compiler, application and performance work
-before assembling #132's release checks; past comparisons retain their source
-limits.
+The final merged source and completed checks on both facilities are recorded
+in [#132's handoff](https://github.com/jaharris87/XNet/issues/132#issuecomment-7284252984).
+It preserves compiler warnings, historical failures and source-specific
+comparison decisions. The maintainer accepted that source as v9; release
+packaging does not relabel earlier application or performance runs.
 
 The product documentation should explain how to build and run standalone
 XNet, migrate inputs, link the library, call the public procedures, interpret
