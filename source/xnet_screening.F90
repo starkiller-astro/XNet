@@ -1,5 +1,5 @@
 !***************************************************************************************************
-! xnet_screening.f90 10/18/17
+! xnet_screening.F90 10/18/17
 ! This file contains the routines needed to calculate screening corrections for reaction rates.
 !***************************************************************************************************
 

@@ -1,5 +1,5 @@
 !***************************************************************************************************
-! xnet_integrate_be.f90 10/18/17
+! xnet_integrate_be.F90 10/18/17
 ! Backward Euler solver
 !
 ! The routines in this file perform the Backward Euler time integration for the thermonuclear

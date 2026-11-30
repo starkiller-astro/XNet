@@ -13,6 +13,15 @@ make -C test/library XNET_CONFIG=../../build/library-test/xnet-config.mk test
 Use a different caller `BUILD_DIR` when checking another production
 configuration, for example `BUILD_DIR=build-debug` for a debug archive.
 
+Choose the remaining checks by execution model:
+
+| Check | Instructions and scope |
+| --- | --- |
+| Serial CPU | [Requirements](#requirements-and-runner-output), [coverage](#serial-coverage), [histories and diagnostics](#histories-preprocessing-and-diagnostics), [resource models](#host-only-gpu-resource-models), [API comparisons](#api-and-direct-call-comparisons) and [failures](#reported-numerical-failures). |
+| Application OpenMP | [Serial calls between application regions](#application-openmp-around-serial-calls) or [concurrent CPU batch calls](#application-openmp-batch-calls), including overlap and worker-storage checks. |
+| Native GPU | [Build, prepare inputs and run the consumer](#gpu-consumer); [per-call output and application host teams](#per-call-gpu-output-and-application-host-teams). |
+| Hosted CI | [GNU workflow coverage and log limits](#hosted-ci). |
+
 The normal `test` target also extracts `Program quickstart` from the Fortran
 fence in the [library guide](../../docs/library-api.md), compiles it
 with `xnet-config.mk`, and runs it with copies of the four documented alpha
@@ -21,14 +30,7 @@ owned runs and process log are under `BUILD_DIR/quickstart-runs/`; the guide's
 source is the only implementation of the example. Run just this check with
 `make -C test/library XNET_CONFIG=... quickstart-test`.
 
-Both hosted GNU workflows reuse their serial build for this suite and build a
-separate GNU OPT dense/STARKILLER CPU `OPENMP_MODE=ON` archive for
-`host-batch-openmp-test`. Their component job keeps the full OPT suite, then
-runs the existing EOS and screening targets with `CMODE=DEBUG` in its separate
-mode directory. MPI, device execution, private providers and facility checks
-remain outside these jobs. Failure uploads add
-only library logs and JSON summaries from the two CI caller directories,
-capped at 1 MiB per file and 10 MiB overall, alongside the existing build logs.
+### Requirements and runner output
 
 Python 3 is required; there are no additional Python packages. The production
 Starkiller EOS table must be present at its normal repository path. The tests
@@ -42,10 +44,14 @@ The batch runner preserves failed-command output and records a timeout with
 status. Its focused runner checks use the regression suite's pytest dependency:
 `python3 -m pytest -q test/library/test_host_batch_runner.py`.
 
+### Serial coverage
+
 Input-validation checks include nonfinite values, primary/auxiliary error
 precedence, and the first invalid active zone. The native GPU consumer also
 checks resident auxiliary NaNs and primary errors preceding auxiliary NaNs
 while keeping their host mirrors valid.
+
+### Application OpenMP around serial calls
 
 An opt-in application OpenMP check runs real SN160 burns, NSE queries and two
 initialization/finalization cycles between application parallel regions. It
@@ -62,6 +68,8 @@ make -C test/library XNET_CONFIG=../../build/library-host-omp/xnet-config.mk \
 `HOST_OPENMP_FLAGS` defaults to `-fopenmp` for the application caller; supply
 the compiler's equivalent flag for other compilers. This check is CPU-only
 evidence, not accelerator qualification or concurrent API-call support.
+
+### Histories, preprocessing and diagnostics
 
 The normal `test` target also runs `output_consumer.F90` and
 `preprocess_consumer.F90`. Runtime preprocessing uses isolated copies of ASCII
@@ -105,6 +113,8 @@ must be recorded separately from CPU results. The hardware GPU consumer also
 checks the host loss mirror before updating resident results, including
 all-inactive and rejected-input calls.
 
+### Host-only GPU resource models
+
 A separate host-only cleanup test recompiles the production API with a
 test GPU resource module in an isolated build subdirectory. It uses real
 CPU workspaces and finalizers, but injects two GPU cleanup failures. It
@@ -141,6 +151,8 @@ special async values, invalid negative IDs, borrowed resources and cleanup.
 Its default special values match NVIDIA's ordering. To check the reverse
 ordering, use a separate `BUILD_DIR` and set
 `XNET_CPP='cpp -DTEST_SWAP_ACC_SPECIALS'` when running `gpu-finalize-test`.
+
+### API and direct-call comparisons
 
 `api_consumer.F90` imports only `xnet_api`, standard intrinsic modules, and a
 test fixture that contains no XNet imports. It links against `libxnet.a` and
@@ -220,6 +232,8 @@ saved copy remains unchanged, and subsequent burns still match the direct
 path. Invalid scalar inputs, result extents and lifecycle order return the
 specified status and zero the submitted output vector. NSE solver failures
 retain their existing fatal behavior; this change adds no recovery claim.
+
+### Reported numerical failures
 
 `failure_consumer.F90` also imports only the public API. Four alpha cases
 exercise BE/BDF integrator-reported failure and the outer `kstmx` limit. The
@@ -322,6 +336,14 @@ and input/output hashes under `BUILD_DIR/overlap-runs/`. The existing
 `host-batch-openmp-test` remains necessary for BE, SN160, screened NSE,
 histories, failures, and topology checks. The overlap target requires a CPU
 OpenMP dense archive with the bundled Starkiller EOS.
+
+The CPU `host-batch-openmp-test` also runs `worker_storage_consumer` on alpha
+and SN160 with capacities 4/16 and one/two/four workers. It inspects production
+array shapes, non-zone lower bounds, distinct worker addresses, shared nuclear
+tables, dense matrix/RHS/pivot strides and host pointer arrays. Worker canaries,
+a short call, idle workers and repeated initialize/finalize lifetimes check
+storage isolation and release. This checks CPU ownership, not native device
+mapping, allocator/RSS costs or performance.
 
 ## GPU consumer
 
@@ -543,10 +565,13 @@ An explicitly requested multi-thread case fails when compiled without host
 OpenMP. These optional checks do not change the default caller flags or claim
 concurrent library entry, application GPU execution or performance.
 
-The CPU `host-batch-openmp-test` also runs `worker_storage_consumer` on alpha
-and SN160 with capacities 4/16 and one/two/four workers. It inspects production
-array shapes, non-zone lower bounds, distinct worker addresses, shared nuclear
-tables, dense matrix/RHS/pivot strides and host pointer arrays. Worker canaries,
-a short call, idle workers and repeated initialize/finalize lifetimes check
-storage isolation and release. This checks CPU ownership, not native device
-mapping, allocator/RSS costs or performance.
+## Hosted CI
+
+Both hosted GNU workflows reuse their serial build for this suite and build a
+separate GNU OPT dense/STARKILLER CPU `OPENMP_MODE=ON` archive for
+`host-batch-openmp-test`. Their component job keeps the full OPT suite, then
+runs the existing EOS and screening targets with `CMODE=DEBUG` in its separate
+mode directory. MPI, device execution, private providers and facility checks
+remain outside these jobs. Failure uploads add
+only library logs and JSON summaries from the two CI caller directories,
+capped at 1 MiB per file and 10 MiB overall, alongside the existing build logs.

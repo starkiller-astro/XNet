@@ -1,5 +1,5 @@
 !***************************************************************************************************
-! eos_bahcall.f90 10/18/17
+! xnet_eos_bahcall.F90 10/18/17
 ! EoS Replacement based on Bahcall ().
 ! This file supplies EoS quantities for reaction-rate screening and self-heating.
 !***************************************************************************************************

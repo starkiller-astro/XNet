@@ -1,5 +1,5 @@
 !***************************************************************************************************
-! xnet_preprocess.f90 10/18/17
+! xnet_preprocess.F90 10/18/17
 ! Reaction network data preprocessing
 !
 ! These routines take the human readable, ASCII data files sunet, netsu, netweak, netneutr, and
