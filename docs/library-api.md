@@ -171,8 +171,8 @@ make XNET_CONFIG="$xnet_root/build/library-cpu/xnet-config.mk"
 ./quickstart
 ```
 
-The run prints the preprocessor's network summary, then the burn's evolve
-time, accepted step count and returned Ye.
+With `idiag=-2`, preprocessing is quiet. The example prints the burn's evolve
+time, accepted step count, counters and returned Ye.
 
 The example shows the three rules every caller follows:
 
