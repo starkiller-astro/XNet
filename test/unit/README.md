@@ -74,7 +74,20 @@ physical validity across the fit's regimes or replace complete CPU and
 accelerator calculations.
 
 The compact NSE checks exercise software behavior and basic physical
-invariants. A separate executable loads the retained 489-species `torch489`
+invariants. The NSE screening check calls the legacy `nse_screen` directly
+(`iscrn = 1`, `use_CP98 = .false.`); the test copy of `xnet_nse` exposes
+`nse_screen`, `hnse` and `use_CP98` for this purpose. The test EOS returns
+settable `ztilde`, `zinter`, `lambda0` and `gammae`, chosen so that `lambda12`
+for proton capture on Z = 10 sits at and around 0.1, 0.125, 2, 2.15, 4.85 and 5
+and in each transition interior, with `hi` at 0.8, 1.0 and 1.25 times `hs`.
+Each accumulated `hnse(Z)` is compared with an independent sum over captures
+on Z = 1 to 27, whose weak, intermediate and strong exponents use the direct
+Graboske charge factor and DeWitt–Slattery free energies and the transitions of
+the rate-side `screen_blend`. The bound is `1e-12*(1+abs(expected))`. An
+unscreened control checks `hnse = 0`. These checks compare the blend and the
+accumulation; they do not test NSE convergence or physical accuracy.
+
+A separate executable loads the retained 489-species `torch489`
 network and three independently calculated complete compositions under
 `test/nse_validation/`, then calls the production `nse_initialize` and
 `nse_solve` routines. The scientific formulation, exact inputs, acceptance
@@ -272,8 +285,9 @@ repeatability, valid public indices, and finite chemical-potential guesses from
 all six heuristics. Before each direct guess, the composition is cleared; the
 missing-He4/Si28 heuristics must put positive mass at the closest available Z/A
 for the query, rather than pass solely because a fixed seed is finite.
-Only `nse_guess` is exposed in the test copy of the module;
-the production interface is unchanged. These checks establish software behavior
+The test copy of the module additionally makes `nse_guess` public (and, for the
+screening check above, `nse_screen`, `hnse` and `use_CP98`); the production
+interface is unchanged. These checks establish software behavior
 for restricted networks, not independent scientific accuracy of their NSE states.
 The existing independent NSE validation supplies the ordinary-network comparison.
 

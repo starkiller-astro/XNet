@@ -29,7 +29,8 @@ Contains
       & new_unittest('neutrino history and rate lifetimes', test_nnu_lifetimes), &
       & new_unittest('NSE unscreened states', test_nse_unscreened), &
       & new_unittest('NSE supplied guess repeatability', test_nse_repeatability), &
-      & new_unittest('NSE screened behavior', test_nse_screened) ]
+      & new_unittest('NSE screened behavior', test_nse_screened), &
+      & new_unittest('NSE screening blend transitions', test_nse_screen_blend) ]
 
     Return
   End Subroutine collect_xnet_contracts
@@ -461,6 +462,162 @@ Contains
 
     Return
   End Subroutine test_nse_screened
+
+  Subroutine test_nse_screen_blend(error)
+    ! Check the legacy NSE screening factors against an independent calculation that uses the
+    ! weak/intermediate/strong transitions of the rate-side screen_blend (xnet_screening.F90).
+    ! The stub plasma quantities place lambda12 for the probed proton capture (Z2 = probe_z)
+    ! at each transition point, with hi below, near and above hs at that charge.
+    Use nuclear_data, Only: izmax
+    Use xnet_constants, Only: bi, kbi
+    Use xnet_controls, Only: iscrn
+    Use xnet_eos, Only: default_gammae, default_lambda0, default_zinter, default_ztilde, &
+      & stub_gammae, stub_lambda0, stub_zinter, stub_ztilde
+    Use xnet_nse, Only: hnse, nse_screen, use_CP98
+    Implicit None
+
+    Type(error_type), Allocatable, Intent(out) :: error
+
+    Integer, Parameter :: probe_z = 10
+    Real(dp), Parameter :: lambda0 = 0.05_dp, gammae = 0.3_dp, eps = 1.0e-9_dp
+    Real(dp), Parameter :: probes(20) = (/ 0.05_dp, 0.1_dp, 0.1125_dp, 0.125_dp, 1.0_dp, &
+      & 2.0_dp-eps, 2.0_dp, 2.0_dp+eps, 2.075_dp, 2.15_dp, 2.15_dp+eps, 3.5_dp, &
+      & 4.85_dp-eps, 4.85_dp, 4.85_dp+eps, 4.925_dp, 5.0_dp-eps, 5.0_dp, 5.0_dp+eps, 6.0_dp /)
+    Real(dp), Parameter :: hi_scales(3) = (/ 0.8_dp, 1.0_dp, 1.25_dp /)
+    Character(160) :: message, probe_message
+    Integer :: iprobe, iscale, j, k, probe_failures
+    Real(dp) :: ztilde, zinter, z2, hw, hi, hs, h0, expected, difference, probe_expected, probe_h0
+    Logical :: passed
+
+    Call initialize_nse_fixture
+    passed = .true.
+    message = ''
+    probe_message = ''
+    probe_failures = 0
+    iscrn = 1
+    use_CP98 = .false.
+    stub_lambda0 = lambda0
+    stub_gammae = gammae
+    Do iscale = 1, size(hi_scales)
+      Do iprobe = 1, size(probes)
+        ! Set lambda12 = Z2*ztilde*lambda0 for the probe and scale hi relative to its hs.
+        z2 = real(probe_z,dp)
+        ztilde = probes(iprobe) / (z2*lambda0)
+        zinter = hi_scales(iscale) * strong_exponent(z2) &
+          & / ( kbi * lambda0**bi * intermediate_charge_factor(z2) )
+        stub_ztilde = ztilde
+        stub_zinter = zinter
+        Call nse_screen
+
+        ! Accumulate independent factors over successive proton captures (Z2 = 1, ..., izmax-1).
+        expected = 0.0_dp
+        If ( abs(hnse(1)) > 0.0_dp .and. passed ) Then
+          passed = .false.
+          Write(message,'(a,es12.5,a,es23.15)') 'lambda12=', probes(iprobe), ' hnse(1)=', hnse(1)
+        EndIf
+        Do j = 2, izmax
+          k = j - 1
+          z2 = real(k,dp)
+          hw = z2 * ztilde * lambda0
+          hi = kbi * zinter * lambda0**bi * intermediate_charge_factor(z2)
+          hs = strong_exponent(z2)
+          h0 = rate_side_blend(hw,hw,hi,hs)
+          If ( k == probe_z ) probe_expected = h0
+          expected = expected + h0
+          difference = abs(hnse(j) - expected)
+          If ( difference > 1.0e-12_dp * (1.0_dp + abs(expected)) .and. passed ) Then
+            passed = .false.
+            Write(message,'(a,es12.5,a,f5.2,a,i0,a,2es23.15)') 'lambda12=', probes(iprobe), &
+              & ' hi/hs=', hi_scales(iscale), ' Z=', j, ' hnse, expected=', hnse(j), expected
+          EndIf
+        EndDo
+
+        ! Screening factor of the probed capture itself.
+        probe_h0 = hnse(probe_z+1) - hnse(probe_z)
+        If ( abs(probe_h0 - probe_expected) > 1.0e-12_dp * (1.0_dp + abs(probe_expected)) ) Then
+          probe_failures = probe_failures + 1
+          If ( probe_failures == 1 ) Write(probe_message,'(a,es12.5,a,f5.2,a,2es23.15)') &
+            & 'lambda12=', probes(iprobe), ' hi/hs=', hi_scales(iscale), ' h0, expected=', &
+            & probe_h0, probe_expected
+        EndIf
+      EndDo
+    EndDo
+    ! Report probe failures first; otherwise keep the first accumulated-sum failure.
+    If ( probe_failures > 0 ) Then
+      passed = .false.
+      Write(message,'(i0,a,i0,a,a)') probe_failures, ' of ', &
+        & size(probes)*size(hi_scales), ' probes differ; first: ', trim(probe_message)
+    EndIf
+
+    ! Unscreened control.
+    iscrn = 0
+    Call nse_screen
+    If ( any(hnse /= 0.0_dp) .and. passed ) Then
+      passed = .false.
+      message = 'unscreened hnse is nonzero'
+    EndIf
+
+    stub_ztilde = default_ztilde
+    stub_zinter = default_zinter
+    stub_lambda0 = default_lambda0
+    stub_gammae = default_gammae
+    Call check(error,passed,trim(message))
+
+    Return
+
+  Contains
+
+    Pure Real(dp) Function intermediate_charge_factor(z2) Result(zetai)
+      ! (Z1+Z2)**(b+1) - Z1**(b+1) - Z2**(b+1) for Z1 = 1, Graboske et al. (1973) Table 4
+      Use xnet_constants, Only: bip1
+      Real(dp), Intent(in) :: z2
+      zetai = (1.0_dp + z2)**bip1 - 1.0_dp - z2**bip1
+    End Function intermediate_charge_factor
+
+    Pure Real(dp) Function strong_exponent(z2) Result(hs)
+      ! DeWitt & Slattery (2003) free energies with linear mixing for Z1 = 1 capture by Z2
+      Real(dp), Intent(in) :: z2
+      hs = free_energy(1.0_dp) + free_energy(z2) - free_energy(1.0_dp+z2)
+    End Function strong_exponent
+
+    Pure Real(dp) Function free_energy(z) Result(f)
+      Use xnet_constants, Only: cds
+      Real(dp), Intent(in) :: z
+      Real(dp) :: gammaz
+      gammaz = gammae * z**(5.0_dp/3.0_dp)
+      f = cds(1)*gammaz + cds(2)*gammaz**cds(5)/cds(5) + cds(3)*log(gammaz) + cds(4)
+    End Function free_energy
+
+    Pure Real(dp) Function rate_side_blend(lambda,hw,hi,hs) Result(h)
+      ! Transitions of screen_blend: weak to intermediate over lambda 0.1-0.125; then, if
+      ! hi >= hs, intermediate to strong over 2.0-2.15, otherwise over 4.85-5.0; strong above 5.0.
+      Real(dp), Intent(in) :: lambda, hw, hi, hs
+      Real(dp) :: theta
+      If ( lambda <= 0.1_dp ) Then
+        h = hw
+      ElseIf ( lambda <= 0.125_dp ) Then
+        theta = (lambda - 0.125_dp) / (0.1_dp - 0.125_dp)
+        h = theta*hw + (1.0_dp - theta)*hi
+      ElseIf ( lambda <= 2.0_dp ) Then
+        h = hi
+      ElseIf ( lambda > 5.0_dp ) Then
+        h = hs
+      ElseIf ( hi >= hs ) Then
+        If ( lambda <= 2.15_dp ) Then
+          theta = (lambda - 2.15_dp) / (2.0_dp - 2.15_dp)
+          h = theta*hi + (1.0_dp - theta)*hs
+        Else
+          h = hs
+        EndIf
+      ElseIf ( lambda <= 4.85_dp ) Then
+        h = hi
+      Else
+        theta = (lambda - 4.85_dp) / (5.0_dp - 4.85_dp)
+        h = theta*hs + (1.0_dp - theta)*hi
+      EndIf
+    End Function rate_side_blend
+
+  End Subroutine test_nse_screen_blend
 
   Subroutine initialize_zone_fixture
     Use xnet_conditions, Only: nh, rhoh, t9h, th

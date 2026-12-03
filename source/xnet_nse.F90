@@ -1354,7 +1354,8 @@ Contains
       ElseWhere ( lambda12 > lam_6 )
         h0 = hs
       ElseWhere ( hi < hs )
-        h0 = theta12is*hi + (1.0_dp - theta12is)*hs
+        ! Intermediate through lam_5, blending to strong at lam_6, as in screen_blend.
+        h0 = theta12is*hs + (1.0_dp - theta12is)*hi
       ElseWhere
         h0 = theta12si*hs + (1.0_dp - theta12si)*hi
       EndWhere
