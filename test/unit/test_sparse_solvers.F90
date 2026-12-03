@@ -803,6 +803,38 @@ Contains
 #if !defined(TEST_MA48) && !defined(TEST_REAL_SOLVER)
     Call check(error,call_count == 0,'unused handles need no release')
 #endif
+#if defined(TEST_PARDISO_MKL) && !defined(TEST_REAL_SOLVER)
+    If ( allocated(error) ) Return
+
+    ! After a region with a smaller team, the OpenMP runtime may run the initialized team
+    ! on new threads, which have no threadprivate solver storage. Finalize must skip them.
+    Call jacobian_initialize(trim(component_data_dir))
+    Call reset_solver_probe
+    !$omp parallel default(shared) private(i)
+    If ( tid == 1 ) Then
+      Do i = 1, nzbatchmx
+        pt(1,i) = i
+      EndDo
+    Else
+      Deallocate (pb,cidx,perm,pt,dydotdy,tvals)
+    EndIf
+    !$omp end parallel
+    Call jacobian_finalize
+    released = .false.
+    !$omp parallel default(shared)
+    released(tid) = jacobian_storage_released()
+    !$omp end parallel
+    Call check(error,all(released),'finalize skips workers without solver storage')
+    If ( allocated(error) ) Return
+    Call check(error,call_count == nzbatchmx,'release only the handles of workers with solver storage')
+    If ( allocated(error) ) Return
+    Call check(error,all(phase_history(1:nzbatchmx) == -1),'release the stored factors of workers with storage')
+    If ( allocated(error) ) Return
+    Do i = 1, nzbatchmx
+      Call check(error,count(handle_history(1:nzbatchmx) == i) == 1,'each remaining handle released once')
+      If ( allocated(error) ) Return
+    EndDo
+#endif
 
     Deallocate (released)
     Return

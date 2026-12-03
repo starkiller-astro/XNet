@@ -303,6 +303,10 @@ Contains
     ! Release internal oneMKL memory for each zone handle before freeing the handle table and
     ! XNet arrays. Unused (zero) handles need no release. Call outside parallel regions with the
     ! initialized OpenMP team; network tables and controls must still exist.
+    !
+    ! After a region with a smaller team, the OpenMP runtime may run the team on new
+    ! threads without threadprivate storage, so each thread checks its own handle table. Factors
+    ! held by threads the runtime has ended cannot be released.
     !-----------------------------------------------------------------------------------------------
     Use xnet_controls, Only: nzbatchmx
     Use xnet_util, Only: xnet_terminate
@@ -314,16 +318,18 @@ Contains
     If ( .not. allocated(pt) ) Return
 
     !XOMP parallel default(shared) private(ierr,izb,b,x)
-    phase = -1
-    Allocate (b(msize),x(msize))
-    b = 0.0_dp
-    Do izb = 1, nzbatchmx
-      If ( .not. any(pt(:,izb) /= 0_i8) ) Cycle
-      Call xnet_pardiso(izb,tvals(:,izb),b,x,ierr)
-      If ( ierr /= 0 ) Call xnet_terminate('oneMKL PARDISO memory release failed',ierr)
-    EndDo
-    Deallocate (b,x)
-    Deallocate (pb,cidx,perm,pt,dydotdy,tvals)
+    If ( allocated(pt) ) Then
+      phase = -1
+      Allocate (b(msize),x(msize))
+      b = 0.0_dp
+      Do izb = 1, nzbatchmx
+        If ( .not. any(pt(:,izb) /= 0_i8) ) Cycle
+        Call xnet_pardiso(izb,tvals(:,izb),b,x,ierr)
+        If ( ierr /= 0 ) Call xnet_terminate('oneMKL PARDISO memory release failed',ierr)
+      EndDo
+      Deallocate (b,x)
+      Deallocate (pb,cidx,perm,pt,dydotdy,tvals)
+    EndIf
     !XOMP end parallel
 
     Deallocate (ridx,sident)

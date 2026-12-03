@@ -125,8 +125,10 @@ requirement.
 
 ## Known limits
 
-- The library supports the dense solver only, `MPI_MODE=OFF`, and one
-  initialized network per process. It does not support incident-neutrino
+- The library supports `MPI_MODE=OFF` and one initialized network per
+  process. CPU library builds use the dense, MA48 or oneMKL PARDISO solver
+  (added in v9.0.1, [#257](https://github.com/jaharris87/XNet/issues/257));
+  GPU library builds use the dense solver. It does not support incident-neutrino
   histories. Concurrent GPU host calls and general multi-GPU use are
   neither supported nor checked.
 - OpenMP-target GPU builds require `OPENMP_MODE=OFF`, also for standalone

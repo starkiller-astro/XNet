@@ -14,8 +14,9 @@ its EOS tables and energy policy, MPI, and accelerator placement.
 | Query equilibrium | `xnet_nse_composition` | supplies density, temperature and Ye; entry `i` of the result is species `network%names(i)`. |
 | Release XNet | `xnet_finalize` | waits for outstanding calls first; calls again if GPU cleanup reports failure. |
 
-The library uses the dense solver and `MPI_MODE=OFF`; the application may use
-MPI and OpenMP itself. CPU builds allow serial calls or one fixed application
+The library uses `MPI_MODE=OFF`, the dense solver on GPUs, and the dense,
+MA48 or oneMKL PARDISO solver on CPUs; the application may use MPI and
+OpenMP itself. CPU builds allow serial calls or one fixed application
 OpenMP team. GPU builds take serialized host calls with CUDA/cuBLAS or
 HIP/ROCm. One initialized network per process is supported.
 
@@ -26,7 +27,8 @@ still stop the process inside XNet; see [status and shutdown](#status-and-shutdo
 
 **Contents:** [CPU quickstart](#cpu-quickstart) ·
 [Execution models](#choosing-an-execution-model) ·
-[CPU OpenMP](#cpu-openmp-batches) · [Mapped GPU batch](#mapped-gpu-batch) ·
+[CPU OpenMP](#cpu-openmp-batches) · [CPU sparse solvers](#cpu-sparse-solvers) ·
+[Mapped GPU batch](#mapped-gpu-batch) ·
 [Inputs and results](#batch-inputs-and-returned-values) ·
 [Status and shutdown](#status-and-shutdown) · [Controls](#controls-in-the-library) ·
 [Histories](#per-call-histories) · [GPU resources](#gpu-builds-and-resources) ·
@@ -267,7 +269,7 @@ for the configuration it was tested with.
 Each thread owns `THREADPRIVATE` work arrays for up to `nzbatchmx` zones,
 allocated on every thread of the team even if it never receives a batch, and
 reused across calls. Memory therefore scales with `nthread*nzbatchmx`. With
-eight-byte reals, the two dense Jacobian matrices (`dydotdy` and `jac`) alone
+eight-byte reals, the dense solver's two Jacobian matrices (`dydotdy` and `jac`) alone
 take about `16*msize**2*nthread*nzbatchmx` bytes, where `msize` is `ny`, or
 `ny+1` with self-heating. Network tables and EOS initialization are shared.
 
@@ -353,6 +355,54 @@ XNet's host threading is selected by `XNET_OMP` (the `XOMP` sentinel in
 `xnet_macros.fh`) independently of accelerator directives (`XDIR`), so it
 stays off even when the compiler enables OpenMP for target offload. OpenMP
 target GPU builds therefore require `OPENMP_MODE=OFF`.
+
+## CPU sparse solvers
+
+CPU library builds accept `MATRIX_SOLVER=MA48` and `MATRIX_SOLVER=PARDISO_MKL`
+as well as `dense`, with `OPENMP_MODE` off or on. GPU library builds use only
+`dense`. The API and the calling rules above are the same for every solver;
+the sparse solvers store the Jacobian in compressed-row form, which uses much
+less memory than the dense matrices for large networks.
+
+MA48 is licensed HSL source that XNet does not distribute. Name the directory
+that contains `MA48.f`; Make compiles it into the archive:
+
+```sh
+make BUILD_NAME=library-ma48 MPI_MODE=OFF OPENMP_MODE=OFF GPU_MODE=OFF \
+  MATRIX_SOLVER=MA48 MA48_DIR=/path/to/ma48 EOS=STARKILLER -j libxnet
+```
+
+`PARDISO_MKL` is the oneMKL PARDISO interface; standalone PARDISO is not
+supported. The archive contains XNet's PARDISO calls but no oneMKL objects, so
+the application links oneMKL. If oneMKL is available when XNet is built, the
+default `LAPACK_VER=MKL` puts its link line in `XNET_LIBS`. Otherwise name the
+LAPACK the application links on the `make` command line (a value from the
+environment is replaced by `MKL`), for example `LAPACK_VER=LIBSCI` on a Cray
+system, and add oneMKL to the application's link line after `XNET_ARCHIVE`
+and `XNET_LIBS`:
+
+```sh
+make BUILD_NAME=library-pardiso MPI_MODE=OFF OPENMP_MODE=OFF GPU_MODE=OFF \
+  MATRIX_SOLVER=PARDISO_MKL LAPACK_VER=LIBSCI EOS=STARKILLER -j libxnet
+```
+
+XNet passes default-kind integers to `pardiso`, so link oneMKL's LP64
+interface (`libmkl_gf_lp64` with GNU Fortran). The recorded oneMKL checks used
+its sequential threading layer.
+
+The stand-alone `xnet` and `xnse` programs still require `LAPACK_VER=MKL` with
+`PARDISO_MKL`.
+
+Results agree with the dense solver to the accuracy of the linear solves, not
+bit for bit; see the [sparse-solver qualification](../test/qualification/sparse_backends/README.md)
+for the comparison used. With `OPENMP_MODE=ON`, each thread keeps its own
+solver state, so initialize and finalize with the same fixed team, as above.
+If a smaller application team runs in between, the OpenMP runtime may replace
+worker threads (observed with libgomp); finalization still succeeds, but
+oneMKL PARDISO factors held by replaced threads are not released. oneMKL
+PARDISO with more than one XNet OpenMP thread is not qualified
+([#193](https://github.com/jaharris87/XNet/issues/193)); use one thread or
+`OPENMP_MODE=OFF` with `PARDISO_MKL`.
 
 ## Mapped GPU batch
 

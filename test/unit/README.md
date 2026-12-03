@@ -141,7 +141,10 @@ setup/finalize checks with solver doubles. For oneMKL PARDISO, it also checks
 that every worker receives allocated CRS and permutation arrays with the
 initial contents and distinct storage, and that temporary index changes on
 one worker leave the other workers' arrays unchanged. The checks repeat after
-finalization and reinitialization. They do not exercise real oneMKL calls.
+finalization and reinitialization. A last oneMKL PARDISO check finalizes with
+workers that have no solver storage, as when the OpenMP runtime replaces
+worker threads after a region with a smaller team; only the handles of
+workers with storage are released. They do not exercise real oneMKL calls.
 
 Real-library checks are available when the external software is installed:
 
