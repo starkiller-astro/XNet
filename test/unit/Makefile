@@ -166,7 +166,8 @@ $(SCREENING_BUILD_DIR)/testdrive.o: vendor/test-drive/testdrive.F90 | $(SCREENIN
 $(SCREENING_BUILD_DIR)/xnet_constants.o: $(XNET_DIR)/xnet_constants.F90 $(SCREENING_BUILD_DIR)/xnet_types.o
 	$(FC) $(FFLAGS) $(F90FLAGS) $(SCREENING_MODULE_FLAGS) -c $< -o $@
 
-$(SCREENING_BUILD_DIR)/screening_test_stubs.o: support/screening_test_stubs.F90 $(SCREENING_BUILD_DIR)/xnet_types.o
+$(SCREENING_BUILD_DIR)/screening_test_stubs.o: support/screening_test_stubs.F90 $(SCREENING_BUILD_DIR)/xnet_types.o \
+    $(SCREENING_BUILD_DIR)/xnet_constants.o
 	$(FC) $(FFLAGS) $(F90FLAGS) $(SCREENING_MODULE_FLAGS) -c $< -o $@
 
 $(SCREENING_BUILD_DIR)/xnet_timers.o: $(XNET_DIR)/xnet_timers.F90 $(XNET_DIR)/xnet_macros.fh \

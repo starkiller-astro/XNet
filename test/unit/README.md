@@ -56,12 +56,22 @@ These are component-check bounds, not changes to scientific acceptance limits.
 
 Both `hi>=hs` choices are exercised at and around lambda 2, 2.15, 4.85, and 5
 for all three tuples, including both transition interiors. The expected
-strong value comes from the sequential pairs. Blended derivatives are checked
-against the existing weighted branch derivatives: the blend does not include
-temperature derivatives of its weights, so a finite difference of the blended
-value is not used as its derivative reference. No blend algorithm is changed.
-These synthetic checks do not establish physical validity across the fit's
-regimes or replace complete CPU and accelerator calculations.
+strong value comes from the sequential pairs. Separate finite-difference checks
+cover all three blend intervals (also lambda 0.1–0.125), both sides of their
+endpoints, pure regimes, equal intermediate/strong components and constant
+blend weights. The polynomial component functions use central differences in
+smooth intervals and second-order one-sided differences at the joins, matching
+the branch selected by `<=` without requiring a smooth derivative at a join.
+
+The production screening path is also differentiated numerically for two-,
+three- and four-reactant inputs at each transition interior. Its controlled EOS
+includes zero and nonzero electron-response derivatives; the latter sets
+`ztilde = T9**0.2` and the corresponding intermediate moment and derivative.
+These finite differences use steps `1e-5`, `3e-6` and `1e-6` GK and the same
+`5e-9*max(1,abs(derivative))` bound. Each blend derivative check fails before
+the weight derivative is included. These synthetic checks do not establish
+physical validity across the fit's regimes or replace complete CPU and
+accelerator calculations.
 
 The compact NSE checks exercise software behavior and basic physical
 invariants. A separate executable loads the retained 489-species `torch489`

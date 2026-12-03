@@ -1,5 +1,6 @@
 """Focused tests for the XNet regression runner and comparator."""
 
+from collections.abc import Callable
 from dataclasses import replace
 import base64
 import json
@@ -635,7 +636,7 @@ def test_composition_selection_requires_selected_species_tolerance(
     case = heat_alpha_case(REPOSITORY_ROOT)
     document = json.loads(case.reference.read_text(encoding="utf-8"))
     document["mass_fraction_tolerances"] = {
-        "si28": document["mass_fraction_tolerances"]["all_selected"]
+        "si28": document["mass_fraction_tolerances"]["si28"]
     }
     reference_path = tmp_path / "missing-selection-tolerance.json"
     reference_path.write_text(json.dumps(document), encoding="utf-8")
@@ -737,6 +738,12 @@ def test_combined_scalar_policy_honors_boundary_and_zero_reference() -> None:
 
 def test_nonexact_scalar_boundary_covers_only_binary_subtraction_roundoff() -> None:
     reference = load_reference(bdf_sn160_case(REPOSITORY_ROOT).reference)
+    # Keep this subtraction boundary independent of later burn characterizations.
+    fields = {zone: dict(policies) for zone, policies in reference.fields.items()}
+    fields[3]["electron_fraction"] = replace(
+        fields[3]["electron_fraction"], value=0.49928089
+    )
+    reference = replace(reference, fields=fields)
     state = _state_from_reference(reference, 3)
     zone_reference = replace(reference, expected_zones=(3,))
     policy = reference.fields[3]["electron_fraction"]
@@ -876,6 +883,13 @@ def test_num_obs_001_old_bounds_fail_and_revised_composition_bounds_pass() -> No
         assert diagnostic in old_torch_diagnostics
 
     bdf_reference = load_reference(bdf_sn160_case(REPOSITORY_ROOT).reference)
+    # These historical observations exercised the earlier printed-sum baselines.
+    printed_policies = dict(bdf_reference.mass_fraction_printed_sum_tolerances)  # type: ignore[arg-type]
+    for zone, value in ((1, 1.0000002794729044), (3, 1.0000301014263357)):
+        printed_policies[zone] = replace(printed_policies[zone], value=value)
+    bdf_reference = replace(
+        bdf_reference, mass_fraction_printed_sum_tolerances=printed_policies
+    )
     old_bdf_reference = replace(
         bdf_reference,
         mass_fraction_printed_sum_tolerances={
@@ -2159,30 +2173,98 @@ def test_batch_alpha_runtime_configuration_preserves_batched_input() -> None:
     assert re.search(r"(?m)^\s*nzbatchmx\s*=\s*4\s*,?\s*$", configuration)
 
 
-def test_batch_alpha_hosted_last_digit_allowance_is_bounded() -> None:
-    reference = load_reference(batch_alpha_case(REPOSITORY_ROOT).reference)
+@pytest.mark.parametrize(
+    ("factory", "species", "printed_unit"),
+    ((heat_alpha_case, "he4", 1.0e-9), (batch_alpha_case, "zn60", 1.0e-11)),
+)
+def test_hosted_last_digit_allowance_is_bounded(
+    factory: Callable[[Path], RegressionCase], species: str, printed_unit: float
+) -> None:
+    reference = load_reference(factory(REPOSITORY_ROOT).reference)
     state = _state_from_reference(reference, 2)
     hosted_mass_fractions = dict(state.mass_fractions)
-    hosted_mass_fractions["ne20"] = 7.7185062e-6
+    # Compare values at the precision emitted by the diagnostic, as the parser does.
+    hosted_mass_fractions[species] = float(
+        f"{state.mass_fractions[species] - printed_unit:.7e}"
+    )
     hosted_state = replace(state, mass_fractions=hosted_mass_fractions)
-    assert abs(hosted_mass_fractions["ne20"] - state.mass_fractions["ne20"]) == pytest.approx(
-        1.0e-13, abs=1.0e-20
+    assert abs(hosted_mass_fractions[species] - state.mass_fractions[species]) == pytest.approx(
+        printed_unit, abs=1.0e-18
     )
     compare_final_states(
         (hosted_state,), replace(reference, expected_zones=(2,))
     )
 
     excessive_mass_fractions = dict(hosted_mass_fractions)
-    excessive_mass_fractions["ne20"] = 7.7185061e-6
+    excessive_mass_fractions[species] = float(
+        f"{state.mass_fractions[species] - 2 * printed_unit:.7e}"
+    )
     with pytest.raises(ComparisonFailure) as failure:
         compare_final_states(
             (replace(hosted_state, mass_fractions=excessive_mass_fractions),),
             replace(reference, expected_zones=(2,)),
         )
     diagnostics = str(failure.value)
+    assert f"{species} mass fraction" in diagnostics
     assert "L1" in diagnostics
     assert "L-infinity" in diagnostics
     assert "printed mass-fraction sum" in diagnostics
+
+
+def test_heat_alpha_hosted_cpu_trace_variation_is_bounded() -> None:
+    reference = replace(
+        load_reference(heat_alpha_case(REPOSITORY_ROOT).reference), expected_zones=(2,)
+    )
+    state = _state_from_reference(reference, 2)
+    # AMD EPYC 9V74 run 46569758961: He4 one printed unit high plus 1e-12 in an
+    # unselected species; mg24 stands in (its printed unit is 1e-12).
+    hosted_mass_fractions = dict(state.mass_fractions)
+    hosted_mass_fractions["he4"] = float(f"{state.mass_fractions['he4'] + 1.0e-9:.7e}")
+    hosted_mass_fractions["mg24"] = state.mass_fractions["mg24"] + 1.0e-12
+    hosted_state = replace(state, mass_fractions=hosted_mass_fractions)
+    printed_difference = math.fsum(hosted_mass_fractions.values()) - math.fsum(
+        state.mass_fractions.values()
+    )
+    assert printed_difference == pytest.approx(1.001e-9, abs=1.0e-15)
+    compare_final_states((hosted_state,), reference)
+
+    # Unselected-species drift beyond the L1 and printed-sum limits still fails.
+    drifted_mass_fractions = dict(hosted_mass_fractions)
+    drifted_mass_fractions["mg24"] = state.mass_fractions["mg24"] + 6.0e-10
+    with pytest.raises(ComparisonFailure) as failure:
+        compare_final_states(
+            (replace(state, mass_fractions=drifted_mass_fractions),), reference
+        )
+    diagnostics = str(failure.value)
+    assert "L1" in diagnostics
+    assert "printed mass-fraction sum" in diagnostics
+    assert "L-infinity" not in diagnostics
+
+
+def test_bdf_sn160_hosted_cpu_printed_sum_is_bounded() -> None:
+    reference = replace(
+        load_reference(bdf_sn160_case(REPOSITORY_ROOT).reference), expected_zones=(2,)
+    )
+    state = _state_from_reference(reference, 2)
+    printed_policy = reference.mass_fraction_printed_sum_tolerances[2]  # type: ignore[index]
+
+    def with_printed_sum(target: float) -> FinalState:
+        mass_fractions = dict(state.mass_fractions)
+        mass_fractions["fe56"] += target - math.fsum(mass_fractions.values())
+        return replace(state, mass_fractions=mass_fractions)
+
+    # Intel Xeon 6975P-C runs 46561207405 and 46569456269.
+    hosted_sum = 1.000000091268
+    assert 3.0e-7 < abs(hosted_sum - printed_policy.value) <= printed_policy.atol
+    compare_final_states((with_printed_sum(hosted_sum),), reference)
+
+    with pytest.raises(ComparisonFailure) as failure:
+        compare_final_states(
+            (with_printed_sum(printed_policy.value - 6.0e-7),), reference
+        )
+    diagnostics = str(failure.value)
+    assert "printed mass-fraction sum" in diagnostics
+    assert "L1" not in diagnostics
 
 
 @pytest.mark.parametrize(
