@@ -1354,7 +1354,8 @@ Contains
       ElseWhere ( lambda12 > lam_6 )
         h0 = hs
       ElseWhere ( hi < hs )
-        h0 = theta12is*hi + (1.0_dp - theta12is)*hs
+        ! Intermediate through lam_5, blending to strong at lam_6, as in screen_blend.
+        h0 = theta12is*hs + (1.0_dp - theta12is)*hi
       ElseWhere
         h0 = theta12si*hs + (1.0_dp - theta12si)*hi
       EndWhere
@@ -1392,7 +1393,8 @@ Contains
     Real(dp), Parameter :: z1 = 1.0_dp
     Real(dp), Parameter :: a1 = -0.9052_dp, a2 = 0.6322_dp
     Real(dp), Parameter :: a2inv = 1.0_dp / a2
-    Real(dp), Parameter :: a3 = -sqrt(3.0_dp)*2.0_dp - a1*sqrt(a2inv)
+    ! Chabrier & Potekhin (1998), PRE 58, 4941, text after Eq. (27): A3 = -sqrt(3)/2 - A1/sqrt(A2)
+    Real(dp), Parameter :: a3 = -sqrt(3.0_dp)/2.0_dp - a1*sqrt(a2inv)
 
     Integer :: j, iz2(izmax), izc(izmax)
     Real(dp) :: z2(izmax), h0(izmax)

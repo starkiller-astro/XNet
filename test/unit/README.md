@@ -56,15 +56,52 @@ These are component-check bounds, not changes to scientific acceptance limits.
 
 Both `hi>=hs` choices are exercised at and around lambda 2, 2.15, 4.85, and 5
 for all three tuples, including both transition interiors. The expected
-strong value comes from the sequential pairs. Blended derivatives are checked
-against the existing weighted branch derivatives: the blend does not include
-temperature derivatives of its weights, so a finite difference of the blended
-value is not used as its derivative reference. No blend algorithm is changed.
-These synthetic checks do not establish physical validity across the fit's
-regimes or replace complete CPU and accelerator calculations.
+strong value comes from the sequential pairs. Separate finite-difference checks
+cover all three blend intervals (also lambda 0.1–0.125), both sides of their
+endpoints, pure regimes, equal intermediate/strong components and constant
+blend weights. The polynomial component functions use central differences in
+smooth intervals and second-order one-sided differences at the joins, matching
+the branch selected by `<=` without requiring a smooth derivative at a join.
+
+The production screening path is also differentiated numerically for two-,
+three- and four-reactant inputs at each transition interior. Its controlled EOS
+includes zero and nonzero electron-response derivatives; the latter sets
+`ztilde = T9**0.2` and the corresponding intermediate moment and derivative.
+These finite differences use steps `1e-5`, `3e-6` and `1e-6` GK and the same
+`5e-9*max(1,abs(derivative))` bound. Each blend derivative check fails before
+the weight derivative is included. These synthetic checks do not establish
+physical validity across the fit's regimes or replace complete CPU and
+accelerator calculations.
 
 The compact NSE checks exercise software behavior and basic physical
-invariants. A separate executable loads the retained 489-species `torch489`
+invariants. The NSE screening check calls the legacy `nse_screen` directly
+(`iscrn = 1`, `use_CP98 = .false.`); the test copy of `xnet_nse` exposes
+`nse_screen`, `hnse` and `use_CP98` for this purpose. The test EOS returns
+settable `ztilde`, `zinter`, `lambda0` and `gammae`, chosen so that `lambda12`
+for proton capture on Z = 10 sits at and around 0.1, 0.125, 2, 2.15, 4.85 and 5
+and in each transition interior, with `hi` at 0.8, 1.0 and 1.25 times `hs`.
+Each accumulated `hnse(Z)` is compared with an independent sum over captures
+on Z = 1 to 27, whose weak, intermediate and strong exponents use the direct
+Graboske charge factor and DeWitt–Slattery free energies and the transitions of
+the rate-side `screen_blend`. The bound is `1e-12*(1+abs(expected))`. An
+unscreened control checks `hnse = 0`. These checks compare the blend and the
+accumulation; they do not test NSE convergence or physical accuracy.
+
+The CP98 check calls `nse_screen_CP98` with `rhonse` chosen so that the
+electron coupling `Gamma_e` is 1e-3, 1e-2, 0.1 and 0.5 (ion coupling from 1e-3
+to 130). Each `hnse(Z) = Z*f(Gamma_e) - f(Gamma_e*Z**(5/3))`, Z = 2 to 28,
+is compared with an independent evaluation of the Chabrier & Potekhin (1998)
+free energy, Eq. (28), with `A3 = -sqrt(3)/2 - A1/sqrt(A2)`, within a relative
+`1e-10`. At `Gamma_e` = 1e-6 and 1e-5 each `hnse(Z)` must agree with the
+Debye–Hückel limit `Gamma_e**(3/2)*(Z**(5/2) - Z)/sqrt(3)` to a relative
+`Gamma_e*Z**(5/3) + 1e-5`; the first term bounds the next order of the
+expansion and the second the cancellation in direct evaluation (up to about
+2e-7 at `Gamma_e = 1e-6`). The production logarithm loses about
+`eps/Gamma**(3/2)` relative precision, which is why the `1e-10` comparison
+starts at `Gamma_e = 1e-3`. An unscreened
+control checks `hnse = 0`.
+
+A separate executable loads the retained 489-species `torch489`
 network and three independently calculated complete compositions under
 `test/nse_validation/`, then calls the production `nse_initialize` and
 `nse_solve` routines. The scientific formulation, exact inputs, acceptance
@@ -104,7 +141,10 @@ setup/finalize checks with solver doubles. For oneMKL PARDISO, it also checks
 that every worker receives allocated CRS and permutation arrays with the
 initial contents and distinct storage, and that temporary index changes on
 one worker leave the other workers' arrays unchanged. The checks repeat after
-finalization and reinitialization. They do not exercise real oneMKL calls.
+finalization and reinitialization. A last oneMKL PARDISO check finalizes with
+workers that have no solver storage, as when the OpenMP runtime replaces
+worker threads after a region with a smaller team; only the handles of
+workers with storage are released. They do not exercise real oneMKL calls.
 
 Real-library checks are available when the external software is installed:
 
@@ -262,8 +302,10 @@ repeatability, valid public indices, and finite chemical-potential guesses from
 all six heuristics. Before each direct guess, the composition is cleared; the
 missing-He4/Si28 heuristics must put positive mass at the closest available Z/A
 for the query, rather than pass solely because a fixed seed is finite.
-Only `nse_guess` is exposed in the test copy of the module;
-the production interface is unchanged. These checks establish software behavior
+The test copy of the module additionally makes `nse_guess` public (and, for the
+screening checks above, `nse_screen`, `nse_screen_CP98`, `hnse`, `use_CP98`,
+`rhonse`, `t9nse` and `yense`); the production
+interface is unchanged. These checks establish software behavior
 for restricted networks, not independent scientific accuracy of their NSE states.
 The existing independent NSE validation supplies the ordinary-network comparison.
 

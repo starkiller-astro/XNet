@@ -268,17 +268,31 @@ def check_library_selection(
         ("MPI_MODE=ON",),
         ("GPU_MODE=ON", "GPU_BACKEND=CUDA", "GPU_LAPACK_VER=CUBLAS",
          "OPENACC_MODE=ON", "OPENMP_MODE=ON"),
-        ("MATRIX_SOLVER=MA48", f"MA48_DIR={ma48_dir}"),
         ("GPU_MODE=ON", "GPU_BACKEND=CUDA", "GPU_LAPACK_VER=MAGMA",
          "OPENACC_MODE=ON"),
+        ("MATRIX_SOLVER=MA48", f"MA48_DIR={ma48_dir}", "MPI_MODE=ON"),
     )
-    supported = ((), ("OPENMP_MODE=ON",))
+    # CPU libraries accept the dense, MA48 and oneMKL PARDISO solvers. A
+    # PARDISO archive does not need LAPACK_VER=MKL (the application links oneMKL).
+    supported = (
+        (),
+        ("OPENMP_MODE=ON",),
+        ("MATRIX_SOLVER=MA48", f"MA48_DIR={ma48_dir}"),
+        ("MATRIX_SOLVER=MA48", f"MA48_DIR={ma48_dir}", "OPENMP_MODE=ON"),
+        ("MATRIX_SOLVER=PARDISO_MKL", "LAPACK_VER=MKL", "MKL_LIBS=-lmkl_rt"),
+        ("MATRIX_SOLVER=PARDISO_MKL", "LAPACK_VER=LIBSCI", "OPENMP_MODE=ON"),
+    )
     for index, options in enumerate((*supported, *unsupported)):
         build = work / f"api-selection-{index}"
         common = (f"BUILD_DIR={build}", "PE_ENV=GNU", "MACHINE=generic", *options)
-        standalone = make(*common, "-n", "xnet", environment=environment)
-        require_success(standalone)
-        assert "xnet_api" not in standalone.stdout, standalone.stdout
+        if "LAPACK_VER=LIBSCI" in options:
+            # Standalone PARDISO programs still require oneMKL.
+            require_failure(make(*common, "-n", "xnet", environment=environment),
+                            "requires LAPACK_VER=MKL for xnet and xnse")
+        else:
+            standalone = make(*common, "-n", "xnet", environment=environment)
+            require_success(standalone)
+            assert "xnet_api" not in standalone.stdout, standalone.stdout
         if options in unsupported:
             # Reject an unsupported library even if an old archive exists.
             archive = build / "lib" / "libxnet.a"
@@ -286,12 +300,14 @@ def check_library_selection(
             archive.write_bytes(b"old unsupported archive\n")
             for target in ("libxnet", str(archive)):
                 require_failure(make(*common, target, environment=environment),
-                                "libxnet requires a dense solver")
+                                "libxnet requires MPI_MODE=OFF and MATRIX_SOLVER=dense, MA48 or PARDISO_MKL")
             assert not (build / "obj" / "source" / "xnet_api.o").exists()
         else:
             library = make(*common, "-n", "libxnet", environment=environment)
             require_success(library)
             assert "xnet_api.F90" in library.stdout, library.stdout
+            solver = next((o.split("=", 1)[1] for o in options if o.startswith("MATRIX_SOLVER=")), "dense")
+            assert f"xnet_jacobian_{solver}.F90" in library.stdout, library.stdout
 
 
 def main() -> int:
@@ -702,16 +718,36 @@ def main() -> int:
             ),
             "unsupported MATRIX_SOLVER 'PARDISO'",
         )
+        for goal in ("xnet", "xnse", "all"):
+            require_failure(
+                make(
+                    f"BUILD_DIR={work / 'pardiso-netlib'}",
+                    "MATRIX_SOLVER=PARDISO_MKL",
+                    "LAPACK_VER=NETLIB",
+                    "MKL_LIBS=-lmkl_rt",
+                    "-n",
+                    goal,
+                ),
+                "requires LAPACK_VER=MKL for xnet and xnse",
+            )
         require_failure(
             make(
-                f"BUILD_DIR={work / 'pardiso-netlib'}",
+                f"BUILD_DIR={work / 'pardiso-netlib-default'}",
                 "MATRIX_SOLVER=PARDISO_MKL",
                 "LAPACK_VER=NETLIB",
-                "MKL_LIBS=-lmkl_rt",
-                "print-JAC_SRC",
+                "-n",
             ),
-            "requires LAPACK_VER=MKL",
+            "requires LAPACK_VER=MKL for xnet and xnse",
         )
+        pardiso_netlib_library = make(
+            f"BUILD_DIR={work / 'pardiso-netlib-library'}",
+            "MATRIX_SOLVER=PARDISO_MKL",
+            "LAPACK_VER=NETLIB",
+            "-n",
+            "libxnet",
+        )
+        require_success(pardiso_netlib_library)
+        assert "xnet_jacobian_PARDISO_MKL.F90" in pardiso_netlib_library.stdout
         removed_alias = make(f"BUILD_DIR={work / 'solver-alias'}", "xnet_dense")
         assert removed_alias.returncode != 0, removed_alias.stdout + removed_alias.stderr
 

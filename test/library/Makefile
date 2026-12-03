@@ -30,9 +30,25 @@ stop-time-test: $(STOP_TIME_DIR)/stop_time_checks
 	OMP_NUM_THREADS=1 python3 -B run_stop_time_checks.py --executable '$<' \
 	  --net-setup '$(abspath $(dir $(XNET_ARCHIVE))/../bin/net_setup)' --work-dir '$(STOP_TIME_DIR)/runs'
 
+# The diagnostic and worker-storage probes inspect the dense solver's Jacobian
+# arrays, so sparse (MA48, PARDISO_MKL) libraries skip them. make -C test/unit
+# sparse-lifecycle-openmp-test covers sparse worker cleanup with solver doubles.
+XNET_MATRIX_SOLVER := $(shell sed -n 's/^MATRIX_SOLVER=//p' '$(dir $(XNET_CONFIG))config.txt')
+
 ifeq ($(findstring -DXNET_GPU,$(XNET_CPPFLAGS)),)
-test: stop-time-test diagnostic-test
+test: stop-time-test
+ifeq ($(filter-out dense,$(XNET_MATRIX_SOLVER)),)
+test: diagnostic-test
+else
+test: diagnostic-skip-note
 endif
+endif
+
+.PHONY: diagnostic-skip-note storage-skip-note
+diagnostic-skip-note:
+	@echo 'SKIP dense Jacobian diagnostic probe for MATRIX_SOLVER=$(XNET_MATRIX_SOLVER)'
+storage-skip-note:
+	@echo 'SKIP dense worker-storage probe for MATRIX_SOLVER=$(XNET_MATRIX_SOLVER)'
 
 $(STOP_TIME_DIR):
 	mkdir -p '$@'
@@ -293,11 +309,18 @@ preprocess-progress-test: $(BUILD_DIR)/preprocess_consumer
 test: preprocess-progress-test
 
 # The application owns the parallel batch loop; this target needs a CPU OPENMP_MODE=ON archive.
-host-batch-openmp-test: $(BUILD_DIR)/host_batch_openmp_consumer $(BUILD_DIR)/worker_storage_consumer
+ifeq ($(filter-out dense,$(XNET_MATRIX_SOLVER)),)
+STORAGE_CONSUMER := $(BUILD_DIR)/worker_storage_consumer
+host-batch-openmp-test: $(STORAGE_CONSUMER)
+else
+STORAGE_CONSUMER :=
+host-batch-openmp-test: storage-skip-note
+endif
+host-batch-openmp-test: $(BUILD_DIR)/host_batch_openmp_consumer
 	python3 run_host_batch_openmp_tests.py --consumer $(BUILD_DIR)/host_batch_openmp_consumer \
 	  --library-config $(XNET_CONFIG) --net-setup $(dir $(XNET_ARCHIVE))../bin/net_setup \
 	  --work-dir $(BUILD_DIR)/host-batch-runs --histories \
-	  --storage-consumer $(BUILD_DIR)/worker_storage_consumer
+	  $(if $(STORAGE_CONSUMER),--storage-consumer $(STORAGE_CONSUMER))
 
 # Inspect local shapes, worker addresses, dense strides and idle-worker cleanup.
 $(BUILD_DIR)/worker_storage_consumer.o: worker_storage_consumer.F90 $(BUILD_DIR)/consumer_fixture.o $(XNET_CONFIG)

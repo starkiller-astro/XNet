@@ -56,12 +56,12 @@
     },
     "temperature_gk": {
       "value": {
-        "1": 4.5858106,
+        "1": 4.5858108,
         "2": 5.6426479,
         "3": 6.5116809,
-        "4": 7.3463717,
-        "5": 8.2914799,
-        "6": 9.4525426
+        "4": 7.3463715,
+        "5": 8.2914791,
+        "6": 9.452539
       },
       "exact": true,
       "atol": 0,
@@ -96,7 +96,74 @@
     "6": ["he4", "c12", "o16", "mg24", "si28", "s32", "ar36", "ca40", "ti44", "cr48", "fe52", "ni56", "zn60"]
   },
   "mass_fraction_tolerances": {
-    "all_selected": {
+    "he4": {
+      "atol": {
+        "1": 0,
+        "2": 1e-09,
+        "3": 0,
+        "4": 0,
+        "5": 0,
+        "6": 0
+      },
+      "rtol": 0,
+      "exact": false
+    },
+    "c12": {
+      "atol": 0,
+      "rtol": 0,
+      "exact": true
+    },
+    "o16": {
+      "atol": 0,
+      "rtol": 0,
+      "exact": true
+    },
+    "mg24": {
+      "atol": 0,
+      "rtol": 0,
+      "exact": true
+    },
+    "si28": {
+      "atol": 0,
+      "rtol": 0,
+      "exact": true
+    },
+    "s32": {
+      "atol": 0,
+      "rtol": 0,
+      "exact": true
+    },
+    "ar36": {
+      "atol": 0,
+      "rtol": 0,
+      "exact": true
+    },
+    "ca40": {
+      "atol": 0,
+      "rtol": 0,
+      "exact": true
+    },
+    "ti44": {
+      "atol": 0,
+      "rtol": 0,
+      "exact": true
+    },
+    "cr48": {
+      "atol": 0,
+      "rtol": 0,
+      "exact": true
+    },
+    "fe52": {
+      "atol": 0,
+      "rtol": 0,
+      "exact": true
+    },
+    "ni56": {
+      "atol": 0,
+      "rtol": 0,
+      "exact": true
+    },
+    "zn60": {
       "atol": 0,
       "rtol": 0,
       "exact": true
@@ -104,133 +171,154 @@
   },
   "mass_fraction_printed_sum": {
     "value": {
-      "1": 1.000000004197166,
-      "2": 1.000000003102444,
-      "3": 1.0000000106818,
-      "4": 0.9999999945,
-      "5": 1.000000010595,
-      "6": 0.999999996697
+      "1": 1.0000000019286512,
+      "2": 0.999999997101239,
+      "3": 1.0000000006818,
+      "4": 1.0000000043573,
+      "5": 1.000000002985,
+      "6": 0.999999991329
     },
-    "atol": 0,
+    "atol": {
+      "1": 0,
+      "2": 1.5e-09,
+      "3": 0,
+      "4": 0,
+      "5": 0,
+      "6": 0
+    },
     "rtol": 0,
-    "exact": true
+    "exact": false
   },
   "composition_norm_limits": {
-    "l1": 0,
-    "linf": 0
+    "l1": {
+      "1": 0,
+      "2": 1.5e-09,
+      "3": 0,
+      "4": 0,
+      "5": 0,
+      "6": 0
+    },
+    "linf": {
+      "1": 0,
+      "2": 1e-09,
+      "3": 0,
+      "4": 0,
+      "5": 0,
+      "6": 0
+    }
   },
   "mass_fractions": {
     "he4": {
-      "1": 0.0066929565,
-      "2": 0.076454495,
-      "3": 0.16967105,
-      "4": 0.22705477,
-      "5": 0.2578664,
-      "6": 0.27300243
+      "1": 0.0066929618,
+      "2": 0.076454492,
+      "3": 0.16967104,
+      "4": 0.22705469,
+      "5": 0.25786613,
+      "6": 0.27300143
     },
     "c12": {
-      "1": 1.2234858e-7,
+      "1": 1.2234686e-07,
       "2": 1.3464898e-6,
       "3": 1.2881418e-5,
-      "4": 5.0670055e-5,
-      "5": 0.00014544438,
-      "6": 0.000355509
+      "4": 5.0670026e-05,
+      "5": 0.00014544414,
+      "6": 0.00035550682
     },
     "o16": {
-      "1": 7.758393e-7,
-      "2": 4.3291057e-6,
+      "1": 7.758282e-07,
+      "2": 4.3291055e-06,
       "3": 3.2450366e-5,
-      "4": 0.00010883028,
-      "5": 0.00026865452,
-      "6": 0.00055952026
+      "4": 0.00010883023,
+      "5": 0.0002686541,
+      "6": 0.00055951713
     },
     "ne20": {
-      "1": 5.647586e-9,
-      "2": 9.2950944e-8,
+      "1": 5.6475913e-09,
+      "2": 9.2950939e-08,
       "3": 1.1965378e-6,
-      "4": 6.132095e-6,
-      "5": 2.2586115e-5,
-      "6": 7.0040437e-5
+      "4": 6.1320913e-06,
+      "5": 2.2586075e-05,
+      "6": 7.0039979e-05
     },
     "mg24": {
-      "1": 4.9289777e-6,
-      "2": 2.1505866e-5,
+      "1": 4.928966e-06,
+      "2": 2.1505865e-05,
       "3": 0.00012760823,
-      "4": 0.00037296327,
-      "5": 0.00083163818,
-      "6": 0.0015724457
+      "4": 0.00037296311,
+      "5": 0.00083163707,
+      "6": 0.001572438
     },
     "si28": {
-      "1": 0.014766139,
-      "2": 0.014607797,
+      "1": 0.014766103,
+      "2": 0.014607796,
       "3": 0.031791833,
-      "4": 0.044746684,
-      "5": 0.052193765,
-      "6": 0.053454991
+      "4": 0.044746673,
+      "5": 0.052193726,
+      "6": 0.053454842
     },
     "s32": {
-      "1": 0.020889254,
-      "2": 0.020055677,
+      "1": 0.020889207,
+      "2": 0.020055676,
       "3": 0.037179582,
-      "4": 0.047400539,
-      "5": 0.051771158,
-      "6": 0.051119861
+      "4": 0.04740053,
+      "5": 0.051771128,
+      "6": 0.051119748
     },
     "ar36": {
-      "1": 0.013842174,
-      "2": 0.015912955,
+      "1": 0.013842146,
+      "2": 0.015912954,
       "3": 0.028782272,
-      "4": 0.036999917,
-      "5": 0.041584582,
-      "6": 0.042679314
+      "4": 0.036999912,
+      "5": 0.041584564,
+      "6": 0.042679241
     },
     "ca40": {
-      "1": 0.02367699,
+      "1": 0.023676947,
       "2": 0.025081721,
       "3": 0.037202731,
-      "4": 0.04165562,
-      "5": 0.041677293,
-      "6": 0.039160021
+      "4": 0.041655617,
+      "5": 0.041677285,
+      "6": 0.039159994
     },
     "ti44": {
-      "1": 0.00044946051,
+      "1": 0.00044945984,
       "2": 0.0014203939,
       "3": 0.0036911734,
-      "4": 0.0066793528,
-      "5": 0.010705924,
-      "6": 0.015834672
+      "4": 0.0066793518,
+      "5": 0.01070592,
+      "6": 0.015834656
     },
     "cr48": {
-      "1": 0.005003333,
+      "1": 0.0050033301,
       "2": 0.012366422,
       "3": 0.022760165,
-      "4": 0.0322593,
-      "5": 0.042034105,
-      "6": 0.052203943
+      "4": 0.032259299,
+      "5": 0.042034107,
+      "6": 0.052203964
     },
     "fe52": {
       "1": 0.069679808,
       "2": 0.1139039,
       "3": 0.14058616,
-      "4": 0.15358438,
-      "5": 0.16406313,
-      "6": 0.17379604
+      "4": 0.1535844,
+      "5": 0.1640632,
+      "6": 0.17379637
     },
     "ni56": {
-      "1": 0.844958,
+      "1": 0.84495815,
       "2": 0.71988196,
       "3": 0.52744485,
-      "4": 0.40760596,
-      "5": 0.33371458,
-      "6": 0.28889123
+      "4": 0.40760606,
+      "5": 0.33371487,
+      "6": 0.28889225
     },
     "zn60": {
-      "1": 3.6056374e-5,
+      "1": 3.60564e-05,
       "2": 0.00028740779,
       "3": 0.00071605773,
-      "4": 0.001474876,
-      "5": 0.0031207504,
-      "6": 0.0072999793
+      "4": 0.0014748761,
+      "5": 0.0031207516,
+      "6": 0.0072999944
     }
   },
   "mass_fraction_sum_atol": {
@@ -240,5 +328,59 @@
     "4": 1.761055e-08,
     "5": 1.80655e-08,
     "6": 1.81105e-08
+  },
+  "field_updates": {
+    "screening_blend_derivatives": {
+      "generated_from_revision": "76f704d2d54eb9d116a3880246b836df2d4cfe98",
+      "generated_on": "2026-11-30",
+      "platform": "macOS 26.7.3 arm64",
+      "compiler": "GNU Fortran (Homebrew GCC 16.2.0) 16.2.0",
+      "build": {
+        "executable": "build/251-after/bin/xnet",
+        "CMODE": "OPT",
+        "PE_ENV": "GNU",
+        "MPI_MODE": "OFF",
+        "OPENMP_MODE": "OFF",
+        "GPU_MODE": "OFF",
+        "EOS": "STARKILLER",
+        "MATRIX_SOLVER": "dense",
+        "LAPACK_VER": "NETLIB"
+      },
+      "updated_fields": [
+        "mass_fractions",
+        "mass_fraction_printed_sum",
+        "fields.temperature_gk.value"
+      ],
+      "status": "Maintainer approved proceeding with PR #255",
+      "reason": "Recharacterize the listed final values and existing work counters for #251 / PR #255. Top-level producer metadata describes the original characterization; this record describes the producer of the listed replacement values. Species selections, runtime controls and input hashes are unchanged. Any printed-precision comparison allowance is recorded separately.",
+      "maintainer_approval": "https://github.com/jaharris87/XNet/pull/255#issuecomment-7299785224"
+    },
+    "printed_precision_allowance": {
+      "status": "Maintainer approved proceeding with PR #255",
+      "scope": {
+        "species": "he4",
+        "zones": [
+          2
+        ],
+        "absolute_mass_fraction_allowance": 1e-09,
+        "linf_allowance": 1e-09,
+        "l1_allowance": 1.5e-09,
+        "printed_sum_allowance": 1.5e-09
+      },
+      "reason": "One es14.7 displayed unit at the affected expected abundance. Measured GNU16/macOS and GNU13/Linux values straddle an ASCII rounding boundary. All other species/zone bounds, scalar fields, selections, runtime controls and absolute normalization limits remain unchanged. Zero allowances remain strict comparisons under the existing comparator.",
+      "source_run": 46563370979,
+      "candidate": "76f704d2d54eb9d116a3880246b836df2d4cfe98",
+      "maintainer_approval": "https://github.com/jaharris87/XNet/pull/255#issuecomment-7299785224",
+      "hosted_cpu_update": {
+        "generated_on": "2026-12-02",
+        "reason": "The hosted build uses -march=native, so output depends on the runner CPU model. On an AMD EPYC 9V74 runner (run 46569758961) He4 moved by the one allowed unit and the remaining 1e-12 came from a species not selected in zone 2 (c12, o16, ne20 or mg24; the log reports only totals, and one printed unit of mg24 is 1e-12), giving L1 and printed-sum differences of 1.001e-9. The L1 and printed-sum limits, previously 1e-9, are 1.5e-9 so that one He4 unit plus trace-species variation passes while two He4 units still fail every composition check. The He4 and L-infinity limits are unchanged.",
+        "source_runs": [
+          46563370979,
+          46569456269,
+          46569758961
+        ],
+        "maintainer_approval": "https://github.com/jaharris87/XNet/pull/255"
+      }
+    }
   }
 }

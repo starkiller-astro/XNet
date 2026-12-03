@@ -49,6 +49,12 @@ Module xnet_eos
 
   Integer :: eos_screen_calls = 0
 
+  ! Plasma quantities returned by eos_screen; tests may set them and must restore these defaults.
+  Real(dp), Parameter :: default_ztilde = 1.0_dp, default_zinter = 1.0_dp
+  Real(dp), Parameter :: default_lambda0 = 1.0e-2_dp, default_gammae = 1.0e-2_dp
+  Real(dp) :: stub_ztilde = default_ztilde, stub_zinter = default_zinter
+  Real(dp) :: stub_lambda0 = default_lambda0, stub_gammae = default_gammae
+
 Contains
 
   Subroutine eos_update(t9,rho,y,ye,cv,etae,detaedt9,xext,aext,zext)
@@ -73,10 +79,10 @@ Contains
     Real(dp), Intent(out) :: dztildedt9, gammae, lambda0, zinter, ztilde
 
     eos_screen_calls = eos_screen_calls + 1
-    ztilde = 1.0_dp
-    zinter = 1.0_dp
-    lambda0 = 1.0e-2_dp
-    gammae = 1.0e-2_dp
+    ztilde = stub_ztilde
+    zinter = stub_zinter
+    lambda0 = stub_lambda0
+    gammae = stub_gammae
     dztildedt9 = 0.0_dp
 
     Return

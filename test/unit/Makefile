@@ -166,7 +166,8 @@ $(SCREENING_BUILD_DIR)/testdrive.o: vendor/test-drive/testdrive.F90 | $(SCREENIN
 $(SCREENING_BUILD_DIR)/xnet_constants.o: $(XNET_DIR)/xnet_constants.F90 $(SCREENING_BUILD_DIR)/xnet_types.o
 	$(FC) $(FFLAGS) $(F90FLAGS) $(SCREENING_MODULE_FLAGS) -c $< -o $@
 
-$(SCREENING_BUILD_DIR)/screening_test_stubs.o: support/screening_test_stubs.F90 $(SCREENING_BUILD_DIR)/xnet_types.o
+$(SCREENING_BUILD_DIR)/screening_test_stubs.o: support/screening_test_stubs.F90 $(SCREENING_BUILD_DIR)/xnet_types.o \
+    $(SCREENING_BUILD_DIR)/xnet_constants.o
 	$(FC) $(FFLAGS) $(F90FLAGS) $(SCREENING_MODULE_FLAGS) -c $< -o $@
 
 $(SCREENING_BUILD_DIR)/xnet_timers.o: $(XNET_DIR)/xnet_timers.F90 $(XNET_DIR)/xnet_macros.fh \
@@ -318,8 +319,8 @@ $(BUILD_DIR)/xnet_nnu.o: $(XNET_DIR)/xnet_nnu.F90 \
 	$(FC) $(FFLAGS) $(F90FLAGS) $(MODULE_FLAGS) -c $< -o $@
 
 $(NSE_TEST_SOURCE): $(XNET_DIR)/xnet_nse.F90 Makefile | $(BUILD_DIR)
-	# Expose only the initial-guess routine in the test copy.
-	sed 's/Public :: nse_initialize, nse_solve, nse_finalize/&, nse_guess/' $< > $@
+	# Expose the initial-guess routine, both screening routines and their state in the test copy.
+	sed 's/Public :: nse_initialize, nse_solve, nse_finalize/&, nse_guess, nse_screen, nse_screen_CP98, hnse, use_CP98, rhonse, t9nse, yense/' $< > $@
 
 $(BUILD_DIR)/xnet_nse.o: $(NSE_TEST_SOURCE) $(XNET_DIR)/xnet_macros.fh \
     $(BUILD_DIR)/xnet_constants.o $(BUILD_DIR)/xnet_test_stubs.o \

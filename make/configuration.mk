@@ -120,7 +120,7 @@ endif
 
 # The maintained PARDISO implementation is the oneMKL interface. Selecting it
 # chooses MKL unless the caller supplied an incompatible LAPACK_VER, which is
-# rejected below.
+# rejected below for xnet and xnse.
 ifeq ($(MATRIX_SOLVER),PARDISO_MKL)
   LAPACK_VER := MKL
 endif
@@ -130,9 +130,14 @@ include Makefile.internal
 ifneq ($(filter $(LAPACK_VER),$(VALID_LAPACK)),$(LAPACK_VER))
   $(error unsupported or unwired LAPACK_VER '$(LAPACK_VER)')
 endif
+# xnet and xnse link oneMKL themselves. A libxnet archive contains XNet's
+# PARDISO calls but no oneMKL objects, so it may use another LAPACK_VER given on
+# the command line; the application then links oneMKL, which provides pardiso.
 ifeq ($(MATRIX_SOLVER),PARDISO_MKL)
-  ifneq ($(LAPACK_VER),MKL)
-    $(error MATRIX_SOLVER=PARDISO_MKL requires LAPACK_VER=MKL)
+  ifneq ($(filter xnet xnse all $(BIN_DIR)/xnet $(BIN_DIR)/xnse,$(REQUESTED_GOALS)),)
+    ifneq ($(LAPACK_VER),MKL)
+      $(error MATRIX_SOLVER=PARDISO_MKL requires LAPACK_VER=MKL for xnet and xnse)
+    endif
   endif
 endif
 ifeq ($(LAPACK_VER),MKL)
