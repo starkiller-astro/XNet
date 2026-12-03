@@ -319,8 +319,8 @@ $(BUILD_DIR)/xnet_nnu.o: $(XNET_DIR)/xnet_nnu.F90 \
 	$(FC) $(FFLAGS) $(F90FLAGS) $(MODULE_FLAGS) -c $< -o $@
 
 $(NSE_TEST_SOURCE): $(XNET_DIR)/xnet_nse.F90 Makefile | $(BUILD_DIR)
-	# Expose the initial-guess routine and the legacy screening routine and its state in the test copy.
-	sed 's/Public :: nse_initialize, nse_solve, nse_finalize/&, nse_guess, nse_screen, hnse, use_CP98/' $< > $@
+	# Expose the initial-guess routine, both screening routines and their state in the test copy.
+	sed 's/Public :: nse_initialize, nse_solve, nse_finalize/&, nse_guess, nse_screen, nse_screen_CP98, hnse, use_CP98, rhonse, t9nse, yense/' $< > $@
 
 $(BUILD_DIR)/xnet_nse.o: $(NSE_TEST_SOURCE) $(XNET_DIR)/xnet_macros.fh \
     $(BUILD_DIR)/xnet_constants.o $(BUILD_DIR)/xnet_test_stubs.o \

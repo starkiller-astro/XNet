@@ -30,7 +30,8 @@ Contains
       & new_unittest('NSE unscreened states', test_nse_unscreened), &
       & new_unittest('NSE supplied guess repeatability', test_nse_repeatability), &
       & new_unittest('NSE screened behavior', test_nse_screened), &
-      & new_unittest('NSE screening blend transitions', test_nse_screen_blend) ]
+      & new_unittest('NSE screening blend transitions', test_nse_screen_blend), &
+      & new_unittest('NSE CP98 Coulomb corrections', test_nse_screen_cp98) ]
 
     Return
   End Subroutine collect_xnet_contracts
@@ -618,6 +619,129 @@ Contains
     End Function rate_side_blend
 
   End Subroutine test_nse_screen_blend
+
+  Subroutine test_nse_screen_cp98(error)
+    ! Check the CP98 NSE Coulomb corrections hnse(Z) = Z*f(Gamma_e) - f(Gamma_e*Z**(5/3)) against
+    ! an independent evaluation of the Chabrier & Potekhin (1998) free energy, Eq. (28), with
+    ! A3 = -sqrt(3)/2 - A1/sqrt(A2), from weak to strong liquid coupling. Then check the
+    ! Debye-Huckel limit f/Gamma**(3/2) -> -1/sqrt(3) at small Gamma_e.
+    Use nuclear_data, Only: izmax
+    Use xnet_constants, Only: avn, bok, e2, pi, third
+    Use xnet_controls, Only: iscrn
+    Use xnet_nse, Only: nse_screen_CP98, rhonse, t9nse, yense
+    Implicit None
+
+    Type(error_type), Allocatable, Intent(out) :: error
+
+    ! Electron coupling of the compared states; Gamma_i = Gamma_e*Z**(5/3) runs from 1e-3 to 130.
+    ! The production logarithm loses about eps/Gamma**(3/2) relative precision to cancellation
+    ! (up to about 5e-12 at Gamma_e = 1e-3), so smaller couplings are left to the limit check.
+    Real(dp), Parameter :: gammae_fit(4) = (/ 1.0e-3_dp, 1.0e-2_dp, 0.1_dp, 0.5_dp /)
+    ! Small couplings for the Debye-Huckel limit. Cancellation costs up to about 2e-7 relative
+    ! at 1e-6 (allowance 1e-5); the next term in the expansion is O(Gamma).
+    Real(dp), Parameter :: gammae_dh(2) = (/ 1.0e-6_dp, 1.0e-5_dp /)
+    Real(dp), Parameter :: t9 = 5.0_dp, ye = 0.5_dp
+    Character(400) :: message
+    Character(160) :: fit_message, dh_message
+    Character(80) :: count_text
+    Integer :: i, j, fit_failures, dh_failures
+    Real(dp) :: h(izmax), gammae, z, expected, limit, gammaz
+    Logical :: passed
+
+    Call initialize_nse_fixture
+    passed = .true.
+    message = ''
+    fit_message = ''
+    dh_message = ''
+    fit_failures = 0
+    dh_failures = 0
+    iscrn = 1
+    t9nse = t9
+    yense = ye
+
+    Do i = 1, size(gammae_fit)
+      Call set_state(gammae_fit(i),gammae)
+      Call nse_screen_CP98(h)
+      If ( abs(h(1)) > 0.0_dp .and. passed ) Then
+        passed = .false.
+        Write(message,'(a,es9.2,a,es23.15)') 'Gamma_e=', gammae_fit(i), ' hnse(1)=', h(1)
+      EndIf
+      Do j = 2, izmax
+        z = real(j,dp)
+        expected = z*free_energy(gammae) - free_energy(gammae*z**(5.0_dp/3.0_dp))
+        If ( abs(h(j) - expected) > 1.0e-10_dp*abs(expected) ) Then
+          fit_failures = fit_failures + 1
+          If ( fit_failures == 1 ) Write(fit_message,'(a,es9.2,a,i0,a,2es23.15)') &
+            & 'Gamma_e=', gammae_fit(i), ' Z=', j, ' hnse, expected=', h(j), expected
+        EndIf
+      EndDo
+    EndDo
+
+    ! Debye-Huckel limit: hnse(Z) -> Gamma_e**(3/2)*(Z**(5/2) - Z)/sqrt(3), with relative
+    ! deviation below Gamma_e*Z**(5/3) plus the cancellation allowance.
+    Do i = 1, size(gammae_dh)
+      Call set_state(gammae_dh(i),gammae)
+      Call nse_screen_CP98(h)
+      Do j = 2, izmax
+        z = real(j,dp)
+        gammaz = gammae*z**(5.0_dp/3.0_dp)
+        limit = gammae**1.5_dp * (z**2.5_dp - z) / sqrt(3.0_dp)
+        If ( abs(h(j)/limit - 1.0_dp) > gammaz + 1.0e-5_dp ) Then
+          dh_failures = dh_failures + 1
+          If ( dh_failures == 1 ) Write(dh_message,'(a,es9.2,a,i0,a,es23.15)') &
+            & 'Gamma_e=', gammae_dh(i), ' Z=', j, ' hnse/limit=', h(j)/limit
+        EndIf
+      EndDo
+    EndDo
+
+    ! Report both comparisons; otherwise keep the hnse(1) failure.
+    If ( fit_failures > 0 .or. dh_failures > 0 ) Then
+      passed = .false.
+      message = ''
+      If ( fit_failures > 0 ) Write(message,'(i0,a,i0,a,a,a)') fit_failures, ' of ', &
+        & size(gammae_fit)*(izmax-1), ' CP98 values differ (first: ', trim(fit_message), '); '
+      If ( dh_failures > 0 ) Then
+        Write(count_text,'(i0,a,i0,a)') dh_failures, ' of ', size(gammae_dh)*(izmax-1), &
+          & ' outside the Debye-Huckel limit (first:'
+        message = trim(message)//' '//trim(count_text)//' '//trim(dh_message)//')'
+      EndIf
+    EndIf
+
+    ! Unscreened control.
+    iscrn = 0
+    Call nse_screen_CP98(h)
+    If ( any(abs(h) > 0.0_dp) .and. passed ) Then
+      passed = .false.
+      message = 'unscreened CP98 hnse is nonzero'
+    EndIf
+
+    Call check(error,passed,trim(message))
+
+    Return
+
+  Contains
+
+    Subroutine set_state(target,gammae)
+      ! Choose rhonse so that Gamma_e = e2/(a_e*kT) with a_e = (3/(4*pi*avn*rho*Ye))**(1/3).
+      Real(dp), Intent(in) :: target
+      Real(dp), Intent(out) :: gammae
+      Real(dp) :: ae
+      rhonse = 3.0_dp / (4.0_dp*pi*avn*ye) * (target*t9*bok/e2)**3
+      ae = (3.0_dp / (4.0_dp*pi*avn*rhonse*ye))**third
+      gammae = e2 / (ae*t9*bok)
+    End Subroutine set_state
+
+    Pure Real(dp) Function free_energy(gamma) Result(f)
+      ! Chabrier & Potekhin (1998) Eq. (28), one-component plasma free energy per ion in kT
+      Real(dp), Intent(in) :: gamma
+      Real(dp), Parameter :: a1 = -0.9052_dp, a2 = 0.6322_dp
+      Real(dp) :: a3
+      a3 = -0.5_dp*sqrt(3.0_dp) - a1/sqrt(a2)
+      f = a1*( sqrt(gamma*(a2 + gamma)) - a2*asinh(sqrt(gamma/a2)) ) &
+        & + 2.0_dp*a3*( sqrt(gamma) - atan(sqrt(gamma)) )
+    End Function free_energy
+
+  End Subroutine test_nse_screen_cp98
 
   Subroutine initialize_zone_fixture
     Use xnet_conditions, Only: nh, rhoh, t9h, th

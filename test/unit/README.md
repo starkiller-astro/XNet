@@ -87,6 +87,20 @@ the rate-side `screen_blend`. The bound is `1e-12*(1+abs(expected))`. An
 unscreened control checks `hnse = 0`. These checks compare the blend and the
 accumulation; they do not test NSE convergence or physical accuracy.
 
+The CP98 check calls `nse_screen_CP98` with `rhonse` chosen so that the
+electron coupling `Gamma_e` is 1e-3, 1e-2, 0.1 and 0.5 (ion coupling from 1e-3
+to 130). Each `hnse(Z) = Z*f(Gamma_e) - f(Gamma_e*Z**(5/3))`, Z = 2 to 28,
+is compared with an independent evaluation of the Chabrier & Potekhin (1998)
+free energy, Eq. (28), with `A3 = -sqrt(3)/2 - A1/sqrt(A2)`, within a relative
+`1e-10`. At `Gamma_e` = 1e-6 and 1e-5 each `hnse(Z)` must agree with the
+Debye–Hückel limit `Gamma_e**(3/2)*(Z**(5/2) - Z)/sqrt(3)` to a relative
+`Gamma_e*Z**(5/3) + 1e-5`; the first term bounds the next order of the
+expansion and the second the cancellation in direct evaluation (up to about
+2e-7 at `Gamma_e = 1e-6`). The production logarithm loses about
+`eps/Gamma**(3/2)` relative precision, which is why the `1e-10` comparison
+starts at `Gamma_e = 1e-3`. An unscreened
+control checks `hnse = 0`.
+
 A separate executable loads the retained 489-species `torch489`
 network and three independently calculated complete compositions under
 `test/nse_validation/`, then calls the production `nse_initialize` and
@@ -286,7 +300,8 @@ all six heuristics. Before each direct guess, the composition is cleared; the
 missing-He4/Si28 heuristics must put positive mass at the closest available Z/A
 for the query, rather than pass solely because a fixed seed is finite.
 The test copy of the module additionally makes `nse_guess` public (and, for the
-screening check above, `nse_screen`, `hnse` and `use_CP98`); the production
+screening checks above, `nse_screen`, `nse_screen_CP98`, `hnse`, `use_CP98`,
+`rhonse`, `t9nse` and `yense`); the production
 interface is unchanged. These checks establish software behavior
 for restricted networks, not independent scientific accuracy of their NSE states.
 The existing independent NSE validation supplies the ordinary-network comparison.
