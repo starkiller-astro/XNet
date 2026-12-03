@@ -11,6 +11,65 @@ The [v9 validation record](https://github.com/jaharris87/XNet/issues/132#issueco
 lists the checked source versions, configurations and remaining limits.
 Release publication is tracked in [issue #126](https://github.com/jaharris87/XNet/issues/126).
 
+## v9.0.1
+
+v9.0.1 corrects three screening defects and allows CPU library builds with
+the MA48 and oneMKL PARDISO sparse solvers. Public interfaces and input
+formats are unchanged. The release is tracked in
+[issue #254](https://github.com/jaharris87/XNet/issues/254).
+
+- **Screening blend temperature derivatives**
+  ([#251](https://github.com/jaharris87/XNet/issues/251)). Between weak,
+  intermediate and strong screening, `dh/dT9` omitted the temperature
+  derivative of the blend weight. This changes the temperature column of the
+  Jacobian, and therefore self-heating trajectories and step and Newton
+  iteration counts, on CPU and GPU. In the regression cases, final mass
+  fractions change by up to 3.2e-4 and T9 by up to 6.3e-4 (SN160 with BDF);
+  the heat_alpha, heat_sn160, bdf_sn160 and batch_alpha references were
+  updated.
+  Runs with prescribed temperature are unchanged.
+- **NSE intermediate-to-strong blend**
+  ([#252](https://github.com/jaharris87/XNet/issues/252)). `nse_screen`
+  blended in the reverse direction for proton captures whose weak-screening
+  parameter λ is between 2 and 5 and whose intermediate value is below the
+  strong value. In converged sampled SN160 states the final solution used
+  this branch only at T9 30-40 and ρ ≥ 1e12 g/cm³, where some Ge and Ga mass
+  fractions changed by up to 14.3%.
+- **CP98 NSE coefficient**
+  ([#253](https://github.com/jaharris87/XNet/issues/253)). `A3` now follows
+  Chabrier & Potekhin (1998), `-sqrt(3)/2 - A1/sqrt(A2)`; it was
+  `-2*sqrt(3) - A1/sqrt(A2)`, which gave four times the Debye-Hückel limit.
+  NSE first solves with CP98 screening; that composition starts the XNet
+  screening iteration, and the CP98 solution is returned if the XNet
+  screening solves fail. In the regression cases only iteration counts and
+  trace species change. In sampled SN160 states, mass fractions above 1e-6
+  change by up to 3% at T9 3-5 and ρ 1e10-1e11 g/cm³, and by up to 0.6% at
+  T9 4-10 and ρ 1e8-1e10. These differences come mostly from where the XNet
+  screening iteration starts and stops
+  ([#220](https://github.com/jaharris87/XNet/issues/220)), not from the
+  screened equilibrium: at T9 3-5, v9.0 often returned a solution whose
+  screening was evaluated once on the initial guess, and v9.0.1 returns the
+  converged iteration; at T9 4-10 the difference disappears when the
+  iteration is run to convergence.
+- **CPU sparse-solver libraries**
+  ([#257](https://github.com/jaharris87/XNet/issues/257)). `make libxnet`
+  accepts `MATRIX_SOLVER=MA48` and `PARDISO_MKL` with MPI and GPU off; see
+  [CPU sparse solvers](library-api.md#cpu-sparse-solvers). oneMKL PARDISO
+  finalization no longer crashes when a smaller application OpenMP team ran
+  between initialization and finalization (observed with libgomp).
+
+v9.0.1 was checked with serial and CPU OpenMP builds: GNU Fortran 16.2 on
+macOS arm64, and oneMKL 2026.1 PARDISO with GNU Fortran 11.4 on Linux x86_64.
+GPU builds of `xnet` and `libxnet` were compiled but not run: CUDA/OpenACC
+with NVHPC 26.5 and CUDA 13.2 on Perlmutter, and HIP/OpenMP target with
+CCE 21.0.4 and ROCm 7.0.2 on Frontier, and with the v9.0 stack (CCE 20.0.0,
+ROCm 6.4.2). The ROCm 7.0.2 build used hipfort 7.0.2 built with CCE 21.0.4;
+with the OLCF hipfort 7.0.2 module, linking `xnet` fails on the undefined
+`rocblas_dgemm_kernel_name`. MPI and application builds were not rerun for
+v9.0.1. The sections below
+describe v9.0, including its checked configurations; the Known limits list
+is current for v9.0.1.
+
 ## Upgrading standalone runs
 
 - **Build from the repository root.** `source/Makefile` is gone. `make -j`
@@ -125,8 +184,10 @@ requirement.
 
 ## Known limits
 
-- The library supports the dense solver only, `MPI_MODE=OFF`, and one
-  initialized network per process. It does not support incident-neutrino
+- The library supports `MPI_MODE=OFF` and one initialized network per
+  process. CPU library builds use the dense, MA48 or oneMKL PARDISO solver
+  (added in v9.0.1, [#257](https://github.com/jaharris87/XNet/issues/257));
+  GPU library builds use the dense solver. It does not support incident-neutrino
   histories. Concurrent GPU host calls and general multi-GPU use are
   neither supported nor checked.
 - OpenMP-target GPU builds require `OPENMP_MODE=OFF`, also for standalone

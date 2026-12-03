@@ -51,7 +51,7 @@ $(XNET_EXE): $(XNET_OBJ) | $(BIN_DIR)
 	  $(LAPACK_LIBDIR) $(LAPACK_LIBS) && mv '$@.$$$$.tmp' '$@'
 ifeq ($(strip $(LIBXNET_API_SRC)),)
 $(XNET_ARCHIVE): FORCE
-	@echo 'libxnet requires a dense solver and MPI_MODE=OFF; GPU builds also require OPENMP_MODE=OFF, CUDA/CUBLAS or HIP/ROCM, and exactly one of OPENACC_MODE=ON or OPENMP_OL_MODE=ON' >&2; exit 2
+	@echo 'libxnet requires MPI_MODE=OFF and MATRIX_SOLVER=dense, MA48 or PARDISO_MKL; GPU builds also require MATRIX_SOLVER=dense, OPENMP_MODE=OFF, CUDA/CUBLAS or HIP/ROCM, and exactly one of OPENACC_MODE=ON or OPENMP_OL_MODE=ON' >&2; exit 2
 else
 $(XNET_ARCHIVE): $(LIBXNET_OBJ) | $(LIB_DIR)
 	@rm -f '$@.$$$$.tmp'
