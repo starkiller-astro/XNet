@@ -63,7 +63,7 @@ Contains
     ! This routine interfaces with and calls the underlying EoS.
     !-----------------------------------------------------------------------------------------------
     Use xnet_constants, Only: asig, avn, bok, e2, pi, pi2, third, emass, clt, ele_en, hbar
-    Use xnet_controls, Only: iheat, iscrn
+    Use xnet_controls, Only: iheat, iscrn, iweak0
     Use xnet_types, Only: dp
     Implicit None
 
@@ -84,11 +84,12 @@ Contains
     cv = 0.0
     efermkt = 0.0
     defermktdt9 = 0.0
-    If ( iscrn > 0 .or. iheat > 0 ) Then
+    If ( iscrn > 0 .or. iheat > 0 .or. abs(iweak0) == 2 ) Then
 
       bkt = bok*t9
       etae_mb = log(rho*avn*ye * (2.0*pi*hbar**2 / (emass*bkt))**1.5)
       rel_ef = hbar * (3.0*pi2*rho*avn*ye)**third / (emass*clt)
+      ! The log(ft) approximation uses the zero-temperature kinetic Fermi energy.
       efermkt = ele_en * (sqrt(1.0 + rel_ef**2) - 1.0) / bkt
       defermktdt9 = -efermkt/t9
 

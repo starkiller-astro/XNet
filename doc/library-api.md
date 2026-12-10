@@ -940,8 +940,9 @@ provider that needs individual species must use `y` (reconstructing
 erg/g/K, `eta = mu_kinetic/(k_B*T)` without the electron rest mass, and
 `detadt = d(eta)/dT` in K^-1 at fixed density and composition, following the
 [Helmholtz chemical-potential convention](https://cococubed.com/code_pages/chemical_potential.shtml).
-XNet converts these to its internal units. It calls the provider only when
-screening or self-heating needs thermodynamics.
+XNet converts these to its internal units. It calls the provider when
+screening or self-heating is enabled, or when `abs(iweak0) == 2` selects
+log(ft) weak rates that can use the electron chemical potential.
 
 The application loads its EOS tables before the first burn or NSE query, and
 before `xnet_initialize` if its initialize routine reads them. The provider's

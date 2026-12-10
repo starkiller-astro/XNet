@@ -71,12 +71,11 @@ Contains
     Return
   End Subroutine eos_initialize
 
-  Subroutine eosx(nspecies,t9,rho,ye,abar,zbar,y,xext,aext,zext,cv,etae,detaedt9)
+  Subroutine eosx(nspecies,t9,rho,ye,abar,zbar,y,xext,aext,zext,cv,etae,detaedt9,evaluate_eos)
     !-----------------------------------------------------------------------------------------------
     ! This routine interfaces with and calls the underlying EoS.
     !-----------------------------------------------------------------------------------------------
     Use xnet_constants, Only: amu
-    Use xnet_controls, Only: iheat, iscrn
     Use xnet_eos_interface, Only: xnet_eos_interface_evaluate
     Use xnet_types, Only: dp
     Implicit None
@@ -86,6 +85,7 @@ Contains
     Integer, Intent(in) :: nspecies
     Real(dp), Intent(in) :: t9, rho, ye, abar, zbar
     Real(dp), Intent(in) :: y(nspecies), xext, aext, zext
+    Logical, Intent(in) :: evaluate_eos
 
     ! Ouput variables
     Real(dp), Intent(out) :: cv, etae, detaedt9
@@ -96,7 +96,7 @@ Contains
     cv = 0.0
     etae = 0.0
     detaedt9 = 0.0
-    If ( iscrn > 0 .or. iheat > 0 ) Then
+    If ( evaluate_eos ) Then
 
       ! Thermodynamics uses K and CGS; Y and the auxiliary reservoir stay raw.
       Call xnet_eos_interface_evaluate(nspecies,t9*1e9,rho,ye,abar,zbar,y,xext,aext,zext,cv_cgs,etae,detadt)
@@ -115,7 +115,7 @@ Contains
     !-----------------------------------------------------------------------------------------------
     Use nuclear_data, Only: ny
     Use xnet_abundances, Only: y_moment
-    Use xnet_controls, Only: idiag, lun_diag
+    Use xnet_controls, Only: idiag, iheat, iscrn, iweak0, lun_diag
     Use xnet_types, Only: dp
     Implicit None
 
@@ -132,7 +132,8 @@ Contains
     Call y_moment(y,ye,ytot,abar,zbar,z2bar,zibar,xext,aext,zext)
 
     ! Call the eos
-    Call eosx(ny,t9,rho,ye,abar,zbar,y,xext,aext,zext,cv,etae,detaedt9)
+    Call eosx(ny,t9,rho,ye,abar,zbar,y,xext,aext,zext,cv,etae,detaedt9, &
+      & iscrn > 0 .or. iheat > 0 .or. abs(iweak0) == 2)
 
     If ( idiag >= 3 ) Write(lun_diag,"(a,6es23.15)") 'EOS',t9,rho,ye,cv,etae,detaedt9
 
@@ -145,7 +146,7 @@ Contains
     !-----------------------------------------------------------------------------------------------
     Use nuclear_data, Only: ny
     Use xnet_abundances, Only: y_moment
-    Use xnet_controls, Only: idiag, lun_diag, lzactive, gpu_queue, nzbatchmx
+    Use xnet_controls, Only: idiag, iheat, iscrn, iweak0, lun_diag, lzactive, gpu_queue, nzbatchmx
     Use xnet_types, Only: dp
     Implicit None
 
@@ -162,6 +163,7 @@ Contains
 
     ! Local variables
     Integer :: izb, nspecies
+    Logical :: evaluate_eos
     Logical, Pointer :: mask(:)
 
     If ( present(mask_in) ) Then
@@ -171,8 +173,9 @@ Contains
     EndIf
     If ( .not. any(mask) ) Return
 
-    ! Pass the species count through a local scalar to device routines.
+    ! Pass host scalars to the device. Both log(ft) modes need electron degeneracy.
     nspecies = ny
+    evaluate_eos = iscrn > 0 .or. iheat > 0 .or. abs(iweak0) == 2
 
     !XDIR XENTER_DATA XASYNC(gpu_queue) &
     !XDIR XCOPYIN(ye,cv,etae,detaedt9) &
@@ -189,7 +192,7 @@ Contains
     Do izb = 1, nzbatchmx
       If ( mask(izb) ) Then
         Call eosx(nspecies,t9(izb),rho(izb),ye(izb),abar(izb),zbar(izb),y(:,izb), &
-          & xext(izb),aext(izb),zext(izb),cv(izb),etae(izb),detaedt9(izb))
+          & xext(izb),aext(izb),zext(izb),cv(izb),etae(izb),detaedt9(izb),evaluate_eos)
       EndIf
     EndDo
 

@@ -2,9 +2,9 @@ Program test_xnet_ffn
   Use xnet_types, Only: dp
   Use xnet_constants, Only: ln_2, ln_10, bok, m_e
   Use xnet_controls, Only: nzbatchmx, idiag, lzactive
-  Use xnet_conditions, Only: etae
+  Use xnet_conditions, Only: etae, detaedt9
   Use xnet_ffn, Only: nt9grid, nenegrid, ngrid, t9grid, enegrid, ffn_ec, ffn_beta, ffnsum, ffnenu, &
-    & ffn_qval, has_logft, qkffn, rfmin, ffn_rate, effphase, ffn_workspace_initialize, ffn_finalize
+    & ffn_qval, has_logft, qkffn, phasei, dphaseidt9, rfmin, ffn_rate, effphase, ffn_workspace_initialize, ffn_finalize
   Implicit None
   Integer, Parameter :: nr = 6
   Real(dp), Parameter :: tol = 512.0_dp*epsilon(1.0_dp)
@@ -16,7 +16,7 @@ Program test_xnet_ffn
 
   nzbatchmx = 3
   idiag = 0
-  Allocate (etae(3),lzactive(3))
+  Allocate (etae(3),detaedt9(3),lzactive(3))
   Allocate (ffn_ec(nr,ngrid),ffn_beta(nr,ngrid),ffnsum(nr,ngrid),ffnenu(nr,ngrid))
   Allocate (ffn_qval(nr),has_logft(nr))
   Call ffn_workspace_initialize(nr)
@@ -69,10 +69,11 @@ Program test_xnet_ffn
     Call difference(101.0_dp,5.3_dp)
     Call difference(3.7_dp,-2.0_dp)
     Call difference(3.7_dp,12.0_dp)
+    Call capture_reference
   EndIf
   Write(*,'(a,i0,a)') 'FFN table checks: ',checks,' passed'
   Call ffn_finalize
-  Deallocate (etae,lzactive)
+  Deallocate (etae,detaedt9,lzactive)
 Contains
   Function table(temp,density,which) Result(value)
     Implicit None
@@ -87,12 +88,13 @@ Contains
   Subroutine sample(temp,density)
     Implicit None
     Real(dp), Intent(in) :: temp, density
-    Real(dp) :: tc, ec, slope, beta, capture, phase, dphase, chem, want, dwant
+    Real(dp) :: tc, ec, slope, beta, capture, phase, dphase, want, dwant
     Integer :: reaction, lane
     t9 = (/ temp,1.0_dp,3.7_dp /)
     ene = (/ 10.0_dp**density,1.0_dp,10.0_dp**5.3_dp /)
-    ! Keep the existing phase-space exponential finite at the cold table edge.
+    ! Hold the total potential at zero for the interpolation checks.
     etae = -m_e/(bok*t9)
+    detaedt9 = -etae/t9
     samples = samples + 1
     If ( mod(samples,2) == 0 ) Then
       Call ffn_rate(nr,t9,ene,rate,deriv,mask)
@@ -114,9 +116,7 @@ Contains
           want = 0.0_dp
           dwant = 0.0_dp
         Else
-          chem = etae(lane)*bok*tval + m_e
-          chem = sign(chem,-real(has_logft(reaction),dp)-1.5_dp)
-          Call effphase(tval,chem,ffn_qval(reaction),phase,dphase)
+          Call effphase(tval,0.0_dp,0.0_dp,ffn_qval(reaction),phase,dphase)
           capture = ln_2*phase/10.0_dp**table(tc,ec,3)
           If ( phase <= rfmin .or. reaction == 4 ) capture = 0.0_dp
           beta = 10.0_dp**table(tc,ec,2)
@@ -149,6 +149,51 @@ Contains
     Call near('finite difference',analytic,(plus-minus)/(2.0_dp*step),1.e-7_dp)
     Return
   End Subroutine difference
+
+  Subroutine capture_reference
+    Implicit None
+    Real(dp), Parameter :: reference_tol = 1.0e-10_dp
+    ! Direct Timmes EOS for Fe-56 plus independent FFN energy-space quadrature.
+    ! https://github.com/jaharris87/XNet/issues/270#issuecomment-7485748660
+    Real(dp), Parameter :: phase_ref(2) = (/ 21.4211159186_dp, 0.166704878436_dp /)
+    Real(dp), Parameter :: slope_ref(2) = (/ 11.8709380541_dp, 0.412970410848_dp /)
+    Real(dp), Parameter :: negative_mu_phase(2) = (/ 1.18169578028508_dp, 8.55032972032210_dp /)
+    Integer :: channel, reaction
+
+    t9 = 4.0_dp
+    ene = 7.0e7_dp*(26.0_dp/56.0_dp)
+    tval = t9(1)
+    eval = log10(ene(1))
+    etae = 2.8245988707608238_dp
+    detaedt9 = -1.0485292044799550_dp
+    ffn_qval(2:3) = (/ -1.2935_dp, 1.2935_dp /)
+    Call ffn_rate(nr,t9,ene,rate,deriv,mask)
+    Do channel = 1, 2
+      reaction = channel + 1
+      Call near('capture phase',phasei(reaction,1),phase_ref(channel),reference_tol*phase_ref(channel))
+      Call near('capture phase derivative',dphaseidt9(reaction,1),slope_ref(channel),reference_tol*slope_ref(channel))
+    EndDo
+
+    ! Synthetic negative total electron potential tests signed arithmetic.
+    ffn_qval(2:3) = 0.0_dp
+    etae = (-0.35_dp - m_e)/(bok*t9)
+    detaedt9 = -etae/t9
+    Call ffn_rate(nr,t9,ene,rate,deriv,mask)
+    Do channel = 1, 2
+      Call near('capture phase with negative electron potential',phasei(channel+1,1), &
+        & negative_mu_phase(channel),reference_tol*negative_mu_phase(channel))
+    EndDo
+
+    ! At 0.01 GK this positron occupation underflows. The derivative must stay finite.
+    t9(1) = 0.01_dp
+    tval = t9(1)
+    etae(1) = 1.0_dp/(bok*tval)
+    detaedt9(1) = -etae(1)/tval
+    Call ffn_rate(nr,t9,ene,rate,deriv,mask)
+    Call near('cold positron phase',phasei(3,1),0.0_dp,0.0_dp)
+    Call near('cold positron phase derivative',dphaseidt9(3,1),0.0_dp,0.0_dp)
+    Return
+  End Subroutine capture_reference
 
   Subroutine near(label,actual,expected,bound)
     Use, Intrinsic :: ieee_arithmetic, Only: ieee_is_finite

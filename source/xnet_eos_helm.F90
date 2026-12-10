@@ -66,7 +66,7 @@ Contains
     ! This routine interfaces with and calls the underlying EoS.
     !-----------------------------------------------------------------------------------------------
     Use xnet_constants, Only: amu
-    Use xnet_controls, Only: iheat, iscrn
+    Use xnet_controls, Only: iheat, iscrn, iweak0
     Use xnet_types, Only: dp
     Implicit None
 
@@ -79,7 +79,7 @@ Contains
     cv = 0.0
     etae = 0.0
     detaedt9 = 0.0
-    If ( iscrn > 0 .or. iheat > 0 ) Then
+    If ( iscrn > 0 .or. iheat > 0 .or. abs(iweak0) == 2 ) Then
 
       ! Load input variables for the eos
       jlo_eos = 1

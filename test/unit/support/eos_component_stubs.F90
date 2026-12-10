@@ -5,6 +5,7 @@ Module xnet_controls
   Integer :: idiag = 0
   Integer :: iheat = 1
   Integer :: iscrn = 1
+  Integer :: iweak0 = 0
   Integer :: lun_diag = error_unit
   Integer :: nzbatchmx = 0
   Integer :: tid = 1

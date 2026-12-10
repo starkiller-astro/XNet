@@ -167,7 +167,7 @@ Contains
     !-----------------------------------------------------------------------------------------------
     Use xnet_constants, Only: ln_2, ln_10, bok, m_e
     Use xnet_controls, Only: idiag, iheat, lun_diag, lzactive, gpu_queue, nzbatchmx
-    Use xnet_conditions, Only: etae
+    Use xnet_conditions, Only: etae, detaedt9
     Use xnet_types, Only: dp
     Implicit None
 
@@ -186,7 +186,7 @@ Contains
     ! Local variables
     Real(dp) :: r1, r2, dr1, dr2, dr1_ec, dr2_ec
     Real(dp) :: qdr1, qdr2, qr1, qr2, qk
-    Real(dp) :: rf_beta, rf_ec, cheme
+    Real(dp) :: rf_beta, rf_ec, cheme, dchemedt9
     Real(dp) :: enel, dt9, dene, rdt9, rdene, drbeta_dt, drec_dt, table_slope
     Integer :: i, izb, k, le1, i1, i2, i3, i4
     Integer :: lt1(nzbatchmx)
@@ -206,14 +206,20 @@ Contains
     ! Phase space uses the actual state, independently of held logft table values.
     ! Pre-calculate phase space integrals and derivatives
     !XDIR XLOOP(2) XASYNC(gpu_queue) &
-    !XDIR XPRESENT(mask,t9,etae,has_logft,ffn_qval,phasei,dphaseidt9) &
-    !XDIR XPRIVATE(cheme)
+    !XDIR XPRESENT(mask,t9,etae,detaedt9,has_logft,ffn_qval,phasei,dphaseidt9) &
+    !XDIR XPRIVATE(cheme,dchemedt9)
     Do izb = 1, nzbatchmx
       Do k = 1, nffn
         If ( mask(izb) .and. has_logft(k) > 0 ) Then
-          cheme = etae(izb)*bok*t9(izb) + m_e
-          cheme = sign(cheme,-real(has_logft(k),dp) - 1.5)
-          Call effphase(t9(izb),cheme,ffn_qval(k),phasei(k,izb),dphaseidt9(k,izb))
+          ! The EOS gives kinetic electron degeneracy. Total lepton potentials
+          ! are opposite in pair equilibrium, including the rest mass.
+          cheme = m_e + bok*t9(izb)*etae(izb)
+          dchemedt9 = bok*(etae(izb) + t9(izb)*detaedt9(izb))
+          If ( has_logft(k) == 2 ) Then  ! positron capture
+            cheme = -cheme
+            dchemedt9 = -dchemedt9
+          EndIf
+          Call effphase(t9(izb),cheme,dchemedt9,ffn_qval(k),phasei(k,izb),dphaseidt9(k,izb))
         EndIf
       EndDo
     EndDo
@@ -358,10 +364,10 @@ Contains
     Return
   End Subroutine ffn_rate
 
-  Subroutine effphase(t9,chem,qec,phasei,dphaseidt9)
+  Subroutine effphase(t9,chem,dchemdt9,qec,phasei,dphaseidt9)
     !-----------------------------------------------------------------------------------------------
     ! Routine to calculate the electron/positron capture phase space factors and derivatives w.r.t.
-    ! temperature based on a decomposition into FD integrals that can be evaluated very fast.
+    ! temperature using the FD integrals of Fuller, Fowler & Newman (1985, ApJ 293, 1).
     !-----------------------------------------------------------------------------------------------
     Use xnet_constants, Only: m_e, bok
     Use xnet_types, Only: dp
@@ -370,14 +376,16 @@ Contains
     !XDIR XROUTINE_SEQ
 
     ! Input variables
-    Real(dp), Intent(in) :: t9, chem, qec
+    Real(dp), Intent(in) :: t9, qec
+    Real(dp), Intent(in) :: chem       ! Signed total incident lepton chemical potential [MeV]
+    Real(dp), Intent(in) :: dchemdt9   ! Temperature derivative at fixed density and composition [MeV/GK]
 
     ! Output variables
     Real(dp), Intent(out) :: phasei, dphaseidt9
 
     ! Local variables
-    Real(dp) :: beta, zeta, tbe, eta, xi, factor, dfactordt9, phi, dphidt9
-    Real(dp) :: fd0, fd1, fd2, fd3, fd4, df0_dt
+    Real(dp) :: beta, zeta, tbe, eta, xi, dxidt9, factor, dfactordt9, phi, dphidt9
+    Real(dp) :: fd0, fd1, fd2, fd3, fd4, df0_dxi
     Real(dp) :: a0, a1, a2, a3, a4
 
     ! Define convenient variables
@@ -394,6 +402,7 @@ Contains
 
       tbe = beta * m_e
       xi  = eta - tbe
+      dxidt9 = beta*dchemdt9 - xi/t9
 
       ! Coefficients
       a4 = 1.0
@@ -408,20 +417,16 @@ Contains
       fd2 = fd4h(xi)
       fd1 = fd2h(xi)
       fd0 = fd0h(xi)
-      ! analytic derivative of fd0
-      df0_dt = 1d0 / ( exp(-xi) + 1d0 )
+      ! dF0/dxi, written with nonpositive exponents for cold captures.
+      df0_dxi = exp(-abs(xi))
+      df0_dxi = merge(1.0_dp,df0_dxi,xi >= 0.0_dp) / (1.0_dp + df0_dxi)
 
       ! Phase space factor
       phi = ( a0*fd0 + a1*fd1 + a2*fd2 + a3*fd3 + a4*fd4 )
 
-      ! Calculate the derivative w.r.t temperature
-      ! The derivative of factor is included later
-      dphidt9 = -1.0 / t9 * ( &
-        &  (               4.0*xi*fd3  ) + &
-        &  ( a3*(    fd3 + 3.0*xi*fd2) ) + &
-        &  ( a2*(2.0*fd2 + 2.0*xi*fd1) ) + &
-        &  ( a1*(3.0*fd1 +     xi*fd0) ) + &
-        &  ( a0*(4.0*fd0 +     xi*df0_dt) ) )
+      ! Differentiate the Fermi integrals through xi and the coefficients through 1/T9.
+      dphidt9 = dxidt9*(4.0*fd3 + 3.0*a3*fd2 + 2.0*a2*fd1 + a1*fd0 + a0*df0_dxi) &
+        & - (a3*fd3 + 2.0*a2*fd2 + 3.0*a1*fd1 + 4.0*a0*fd0)/t9
 
     Else
 
@@ -430,6 +435,7 @@ Contains
 
       ! Fermi integrals
       xi  = eta + zeta
+      dxidt9 = beta*dchemdt9 - xi/t9
       fd4 = fd8h(xi)
       fd3 = fd6h(xi)
       fd2 = fd4h(xi)
@@ -439,12 +445,8 @@ Contains
       phi = ( fd4 - 2.0*zeta*fd3 + zeta**2*fd2 )
 
       ! Calculate the derivative w.r.t temperature
-      dphidt9 = -1.0 / t9 * &
-        & (   4.0*xi*fd3 &
-        &   - 2.0*zeta*fd3 &
-        &   - 6.0*zeta*xi*fd2 &
-        &   + 2.0*zeta**2 * fd2 &
-        &   + 2.0*zeta**2 * xi*fd1 )
+      dphidt9 = dxidt9*(4.0*fd3 - 6.0*zeta*fd2 + 2.0*zeta**2*fd1) &
+        & - (-2.0*zeta*fd3 + 2.0*zeta**2*fd2)/t9
 
     EndIf
 
