@@ -164,7 +164,7 @@ behave differently there.
 | `kstmx` | `9999` | Maximum outer integration steps per zone. |
 | `kitmx` | `5` | BE Newton iterations per step attempt. BDF uses `max(kitmx,3)` per Newton solve attempt. |
 | `ijac` | `1` | BE Jacobian rebuild interval, in Newton iterations. BDF ignores it. |
-| `iconvc` | `0` | BE: `0` tests the change in total mass (network plus auxiliary) since the start of the step against `tolm`; nonzero tests relative abundance corrections against `tolc`. BDF error norm: `0` infinity, `1` L1, `2` L2, `3` RMS; other values are not rejected, so use only these. |
+| `iconvc` | `0` | BE: `0` tests the change in total mass (network plus auxiliary) since the start of the step against `tolm`; nonzero tests relative abundance corrections against `tolc`. BDF error norm: `0` infinity, `1` L1, `2` L2, `3` RMS; BDF rejects all other values. |
 | `changemx` | `0.1` | BE target relative abundance change per step. BDF replaces it with `1e10`. |
 | `yacc` | `1e-7` | Abundance floor (`Y = X/A`) in the BE step-size estimate: changes of species below `yacc` are measured relative to `yacc`. BDF absolute tolerance (see below). |
 | `tolm` | `1e-6` | BE mass-change limit when `iconvc=0`. It is not a final `sum(X)=1` requirement. |
@@ -174,8 +174,10 @@ behave differently there.
 
 For BDF with `iconvc = 0` or `1`, species below `ymin` have zero weight and
 the error weight is otherwise `1/(tolc*max(|Y|,yacc))`. For `iconvc = 2` or `3`
-it is `1/(tolc*max(|Y|,ymin) + yacc)`. BE and BDF therefore read `iconvc=0`
-differently; for BDF it is not a mass-conservation test.
+it is `1/(tolc*max(|Y|,ymin) + yacc)`. BDF requires at least one of `yacc`
+and `ymin` to be positive because a zero-abundance species can otherwise
+produce a zero denominator. This requirement applies to standalone controls
+and the library API.
 
 **Self-heating**
 

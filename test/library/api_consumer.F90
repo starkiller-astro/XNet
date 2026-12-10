@@ -48,6 +48,21 @@ Program api_consumer
     controls%ymin = 1.0e-99_dp
   EndIf
 
+  Call get_command_argument(4,arg)
+  If ( arg == 'convergence-controls' ) Then
+    Read(*,*) controls%iconvc, controls%yacc, controls%ymin
+    Call xnet_initialize(controls,network,ierr,message)
+    Write(*,'(a,1x,i0,1x,a)') 'CONVERGENCE_INIT',ierr,Trim(message)
+    If ( ierr == xnet_success ) Then
+      Call check(Allocated(network%names),'convergence controls returned network metadata')
+      Call xnet_finalize(ierr,message)
+      Call expect(xnet_success,'finalize convergence controls')
+    Else
+      Call check(.not. Allocated(network%names),'rejected convergence controls returned no network metadata')
+    EndIf
+    Stop
+  EndIf
+
   bad_controls = controls
   bad_controls%nzbatchmx = 0
   Call xnet_initialize(bad_controls,rejected_network,ierr,message)

@@ -275,6 +275,10 @@ Contains
       message = 't9nse must be nonnegative'
     ElseIf ( controls%tolc <= 0.0_dp .or. controls%tolm <= 0.0_dp .or. controls%ymin < 0.0_dp ) Then
       message = 'integration tolerances must be positive and ymin nonnegative'
+    ElseIf ( controls%isolv == 3 .and. ( controls%iconvc < 0 .or. controls%iconvc > 3 ) ) Then
+      message = 'BDF iconvc must be between 0 and 3'
+    ElseIf ( controls%isolv == 3 .and. controls%yacc == 0.0_dp .and. controls%ymin == 0.0_dp ) Then
+      message = 'BDF requires yacc or ymin to be positive'
     Else
       ierr = 0
     EndIf

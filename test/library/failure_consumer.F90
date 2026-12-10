@@ -41,7 +41,8 @@ Program failure_consumer
     controls%tolc = 1.0e-30_dp
     If ( solver == 1 ) Then
       controls%kitmx = 1
-      controls%iconvc = 1
+      ! BE must use relative convergence for negative selectors too.
+      controls%iconvc = -1
     Else
       controls%tolc = 1.0e-100_dp
       controls%yacc = 1.0e-100_dp
