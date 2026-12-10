@@ -213,20 +213,23 @@ Contains
     Return
   End Subroutine readnext_r
 
-  Subroutine readnext_d(string, pos, xx)
+  Subroutine readnext_d(string, pos, xx, status)
     !-----------------------------------------------------------------------------------------------
     ! Given a starting position in a string, skip any whitespace and read the next number as a dbl.
-    ! Return the value (zero if non-existant) and the new position in the string.
+    ! Return the value (zero if absent) and the new position in the string.
+    ! If status is requested, read one whitespace-delimited token and report conversion errors.
     !-----------------------------------------------------------------------------------------------
     Use xnet_types, Only: dp
     Implicit None
     Character(*), Intent(in) :: string
     Integer, Intent(inout) :: pos
     Real(dp), Intent(out) :: xx
+    Integer, Optional, Intent(out) :: status
 
     Integer :: i1, i2
 
     i2 = len_trim(string)
+    If ( present(status) ) status = 0
 
     ! initial values
     If ( pos < 1 .or. pos > i2 ) Then
@@ -242,13 +245,23 @@ Contains
       i1 = i1 + 1
     EndDo
 
-    ! read real value and set pos
-    Read(string(i1:i2), *) xx
+    ! Find the end of the token and set pos.
     pos = scan(string(i1:i2), ' ')
     If ( pos == 0 ) Then
       pos = i2 + 1
     Else
       pos = pos + i1 - 1
+    EndIf
+
+    If ( present(status) ) Then
+      ! Reject list-directed separators, null fields and repeat counts within a token.
+      If ( scan(string(i1:pos-1),',/*') == 0 ) Then
+        Read(string(i1:pos-1),*,iostat=status) xx
+      Else
+        status = 1
+      EndIf
+    Else
+      Read(string(i1:i2),*) xx
     EndIf
 
     Return

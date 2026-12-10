@@ -55,6 +55,30 @@ The [regression README](../test/regression/README.md) lists the other
 maintained cases. Their `controls.nml` files and the
 [historical recipes](development/legacy-recipes.md) show inputs for further networks.
 
+### Incident neutrinos in ASCII trajectories
+
+When `ineutrino` is nonzero, each history row may include four incident number
+fluxes (cm⁻² s⁻¹) followed by four spectral temperatures (MeV), after the
+time, T9, density, and Ye fields. Both groups use the order electron
+neutrinos, electron antineutrinos, heavy-lepton neutrinos, and heavy-lepton
+antineutrinos. The two heavy-lepton fluxes are the sums over the muon and tau
+flavors for neutrinos and antineutrinos, respectively. Each neutral-current
+rate includes the matching electron and heavy-lepton contributions.
+
+Omitted trailing fluxes default to zero. Fluxes must be finite and
+nonnegative. A positive flux requires a finite, positive spectral
+temperature. Enter each value as a single number separated by whitespace.
+XNet reports malformed fields with the trajectory, zone, row, and channel.
+Between samples XNet interpolates positive fluxes and valid
+temperatures geometrically. Flux ramps linearly to or from zero. If the
+zero-flux endpoint lacks a valid temperature, the ramp uses the active
+endpoint's spectral temperature. Zero flux contributes zero rate.
+
+At `idiag >= 6`, each `NNU` block prints the four interpolated fluxes, then
+one row per cross-section table entry with its index and four per-channel
+rates (s⁻¹). This replaces the previous five numeric fields after the
+index by removing the undefined cross-section field.
+
 ## The controls file
 
 Assign only the controls that differ from the [defaults](#controls-reference).

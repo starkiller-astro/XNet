@@ -197,14 +197,14 @@ Contains
     Real(dp), Intent(out) :: ltnuf(:), fluxf(:)
 
     ! Local variables
-    Real(dp) :: dt, rdt
+    Real(dp) :: rdt, tlo, thi
     Integer :: j, n
 
     ! For constant conditions (ns = 1), do not interpolate in time
     If ( ns == 1 ) Then
       nf = 1
 
-    ! Otherwise, intepolate the neutrino fluxes and temperature from time history
+    ! Otherwise, locate the interval in the time history.
     Else
       Do n = 1, ns
         If ( tf <= ts(n) ) Exit
@@ -215,22 +215,30 @@ Contains
       EndIf
     EndIf
 
+    n = min(nf,ns)
     Do j = 1, nnuspec
-      If ( nf == 1 ) Then
-        ltnuf(j) = log(tnus(1,j))
-        fluxf(j) = fluxs(1,j)
-      ElseIf ( nf > 1 .and. nf <= ns ) Then
-        ltnuf(j) = rdt*log(tnus(nf,j)) + (1.0-rdt)*log(tnus(nf-1,j))
-        If ( fluxs(nf,j) == 0.0 .and. fluxs(nf-1,j) == 0.0 ) Then
-          fluxf(j) = 0.0
-        ElseIf ( fluxs(nf,j) == 0.0 .or. fluxs(nf-1,j) == 0.0 ) Then
-          fluxf(j) = rdt*fluxs(nf,j) + (1.0-rdt)*fluxs(nf-1,j)
+      ltnuf(j) = 0.0_dp ! Finite placeholder when no sample supplies a spectrum
+      If ( nf > 1 .and. nf <= ns ) Then
+        If ( rdt == 1.0_dp ) Then
+          fluxf(j) = fluxs(nf,j)
+        ElseIf ( fluxs(nf,j) == 0.0_dp .or. fluxs(nf-1,j) == 0.0_dp ) Then
+          fluxf(j) = rdt*fluxs(nf,j) + (1.0_dp-rdt)*fluxs(nf-1,j)
         Else
-          fluxf(j) = safe_exp( rdt*log(fluxs(nf,j)) + (1.0-rdt)*log(fluxs(nf-1,j)) )
+          fluxf(j) = safe_exp( rdt*log(fluxs(nf,j)) + (1.0_dp-rdt)*log(fluxs(nf-1,j)) )
+        EndIf
+
+        tlo = tnus(nf-1,j)
+        thi = tnus(nf,j)
+        If ( tlo > 0.0_dp .and. thi > 0.0_dp ) Then
+          ltnuf(j) = rdt*log(thi) + (1.0_dp-rdt)*log(tlo)
+        ElseIf ( tlo > 0.0_dp ) Then
+          ltnuf(j) = log(tlo)
+        ElseIf ( thi > 0.0_dp ) Then
+          ltnuf(j) = log(thi)
         EndIf
       Else
-        ltnuf(j) = log(tnus(ns,j))
-        fluxf(j) = fluxs(ns,j)
+        If ( tnus(n,j) > 0.0_dp ) ltnuf(j) = log(tnus(n,j))
+        fluxf(j) = fluxs(n,j)
       EndIf
     EndDo
 
@@ -241,7 +249,7 @@ Contains
     !-----------------------------------------------------------------------------------------------
     ! This routine calculates the neutrino nucleus reaction rates [in s^-1] as 
     ! flux [cm^-2 s^-1] * cross section [cm^2].
-    ! This flux already includes a factor 10^-42 from the cross sections.
+    ! Convert tabulated cross sections from units of 10^-42 cm^2.
     !
     ! Depending on the output of the prior simulation, the "neutrino flux" may need to be computed
     ! from neutrino luminosities.
@@ -265,7 +273,7 @@ Contains
     ! Local variables
     Real(dp) :: lsigmanu1, lsigmanu2
     Real(dp) :: rcsnu
-    Real(dp) :: rdt, rdltnu, ltnu1, ltnu2, lfl1, lfl2
+    Real(dp) :: rdltnu, ltnu1, ltnu2
     Real(dp) :: xrate
     Integer :: izb, it, i, j, k, n, izone
     Logical, Pointer :: mask(:)
@@ -298,7 +306,8 @@ Contains
 
       ! Interpolate flux and neutrino temperature from time history
       !XDIR XLOOP_OUTER(1) XASYNC(gpu_queue) &
-      !XDIR XPRESENT(mask,time,ltnu,fluxnu,th,nh,tmevnu,fluxcms)
+      !XDIR XPRESENT(mask,time,ltnu,fluxnu,th,nh,tmevnu,fluxcms) &
+      !XDIR XPRIVATE(n)
       Do izb = 1, nzbatchmx
         If ( mask(izb) ) Then
           Call nnu_flux(time(izb),n,ltnu(:,izb),fluxnu(:,izb), &
@@ -314,41 +323,37 @@ Contains
         Do j = 1, nnuspec
           If ( mask(izb) ) Then
 
-            Do i = 1, ntnu
-              If ( ltnu(j,izb) <= ltnugrid(i) ) Exit
-            EndDo
-            it = i
+            If ( fluxnu(j,izb) > 0.0_dp ) Then
+              Do i = 1, ntnu
+                If ( ltnu(j,izb) <= ltnugrid(i) ) Exit
+              EndDo
+              it = i
+            EndIf
 
             !XDIR XLOOP_INNER(1) &
             !XDIR XPRIVATE(ltnu1,ltnu2,lsigmanu1,lsigmanu2,rdltnu,rcsnu,xrate)
             Do k = 1, nnnu
 
-              ! Log interpolation
-              If ( it == 1 ) Then
-                rcsnu = sigmanu(k,1)
-              ElseIf ( it > ntnu ) Then
-                rcsnu = sigmanu(k,ntnu)
-              Else
-                ltnu1 = ltnugrid(it-1)
-                ltnu2 = ltnugrid(it)
-                lsigmanu1 = log(sigmanu(k,it-1))
-                lsigmanu2 = log(sigmanu(k,it))
-                rdltnu = (ltnu(j,izb)-ltnu1) / (ltnu2-ltnu1)
-                rcsnu = safe_exp( rdltnu*lsigmanu2 + (1.0-rdltnu)*lsigmanu1 )
-              EndIf
-
-              ! Calculate rate only for neutrino species involved in reaction
-              If (  nuspec(k) == j .or. &
-                & ( nuspec(k) == 3 .and. j == 1 ) .or. &
-                & ( nuspec(k) == 4 .and. j == 2 ) ) Then
-                xrate = fluxnu(j,izb)*rcsnu*1e-42 ! Not a fan of 1e-42 being hard-coded here
-                If ( xrate > 1.0e-80 ) Then
-                  rate(k,j,izb) = xrate
+              rate(k,j,izb) = 0.0_dp
+              ! Neutral-current rows also receive the matching electron-flavor contribution.
+              If ( fluxnu(j,izb) > 0.0_dp .and. ( nuspec(k) == j .or. &
+                & ( nuspec(k) == 3 .and. j == 1 ) .or. ( nuspec(k) == 4 .and. j == 2 ) ) ) Then
+                If ( it == 1 ) Then
+                  rcsnu = sigmanu(k,1)
+                ElseIf ( it > ntnu ) Then
+                  rcsnu = sigmanu(k,ntnu)
                 Else
-                  rate(k,j,izb) = 0.0
-                Endif
-              Else
-                rate(k,j,izb) = 0.0
+                  ltnu1 = ltnugrid(it-1)
+                  ltnu2 = ltnugrid(it)
+                  lsigmanu1 = log(sigmanu(k,it-1))
+                  lsigmanu2 = log(sigmanu(k,it))
+                  rdltnu = (ltnu(j,izb)-ltnu1) / (ltnu2-ltnu1)
+                  rcsnu = safe_exp( rdltnu*lsigmanu2 + (1.0_dp-rdltnu)*lsigmanu1 )
+                EndIf
+                xrate = fluxnu(j,izb)*rcsnu*1.0e-42_dp
+                If ( xrate > 1.0e-80_dp ) Then
+                  rate(k,j,izb) = xrate
+                EndIf
               EndIf
             EndDo
           EndIf
@@ -364,8 +369,12 @@ Contains
           izone = szbatch + izb - 1
           Write(lun_diag,"(a,i5)") 'NNU',izone
           Write(lun_diag,"(a,2i5)") 'Nuspec,Nnnu',nnuspec,nnnu
-          Write(lun_diag,"(a,4es23.15)") 'Nu Flux',(fluxnu(j,izb), j=1,nnuspec)
-          Write(lun_diag,"(i5,5es13.5)") (k, rcsnu, (rate(k,j,izb),j=1,nnuspec), k=1,nnnu)
+          If ( ineutrino == 0 ) Then
+            Write(lun_diag,"(a,4es23.15)") 'Nu Flux',(0.0_dp, j=1,nnuspec)
+          Else
+            Write(lun_diag,"(a,4es23.15)") 'Nu Flux',(fluxnu(j,izb), j=1,nnuspec)
+          EndIf
+          Write(lun_diag,"(i5,4es13.5)") (k, (rate(k,j,izb),j=1,nnuspec), k=1,nnnu)
         EndIf
       EndDo
     EndIf
