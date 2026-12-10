@@ -40,12 +40,32 @@ Program api_consumer
   controls%nzbatchmx = lanes
   controls%isolv = isolv
   controls%iheat = iheat
+  Call get_environment_variable('XNET_TEST_ICOULOMB',arg)
+  If ( len_trim(arg) > 0 ) Then
+    Read(arg,*,iostat=ierr) controls%icoulomb
+    Call check(ierr == 0,'invalid XNET_TEST_ICOULOMB value')
+  EndIf
   controls%t9nse = 11.0_dp
   controls%idiag = -2
   If ( isolv == 3 ) Then
     controls%kitmx = 10
     controls%iconvc = 3
     controls%ymin = 1.0e-99_dp
+  EndIf
+
+  Call get_command_argument(4,arg)
+  If ( arg == 'convergence-controls' ) Then
+    Read(*,*) controls%iconvc, controls%yacc, controls%ymin
+    Call xnet_initialize(controls,network,ierr,message)
+    Write(*,'(a,1x,i0,1x,a)') 'CONVERGENCE_INIT',ierr,Trim(message)
+    If ( ierr == xnet_success ) Then
+      Call check(Allocated(network%names),'convergence controls returned network metadata')
+      Call xnet_finalize(ierr,message)
+      Call expect(xnet_success,'finalize convergence controls')
+    Else
+      Call check(.not. Allocated(network%names),'rejected convergence controls returned no network metadata')
+    EndIf
+    Stop
   EndIf
 
   bad_controls = controls

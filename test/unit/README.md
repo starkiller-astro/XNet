@@ -281,13 +281,19 @@ The checks require held table values outside `T9 = 0.01..100` and
 and the adjacent interior slope at an endpoint. Logft capture phase space and
 its derivative are compared with production `effphase` at the actual state;
 this checks their composition with the held table factors, not independent
-scientific validation of the phase-space approximation. Cold synthetic states
-choose a chemical potential that avoids overflowing the existing phase-space
-exponential. Analytic checks allow `512*epsilon` relative error for values
+scientific validation of the phase-space approximation. Analytic interpolation
+checks allow `512*epsilon` relative error for values
 and `512*epsilon*max(1,abs(expected))` for logarithmic derivatives. Central
 differences of the ordinary log rate use step `epsilon**(1/3)*T9` and absolute
 error `1e-7` per GK away from knots. These bounds describe this synthetic test
 and do not change the regression suite's references or tolerances.
+
+Separate checks compare each channel's phase and temperature derivative at the
+direct Timmes Fe-56 state with independent energy-space quadrature, using a
+relative tolerance of `1e-10`. A synthetic negative total electron chemical
+potential checks the sign of both channels. The prescribed-temperature SN231
+tests in `test/regression/test_logft_capture.py` also compare rates and
+temperature derivatives, including finite differences along the live EOS path.
 
 The executable also accepts `bounds-density` and `bounds-temperature` to
 isolate the original upper-index overruns under `CMODE=DEBUG`.

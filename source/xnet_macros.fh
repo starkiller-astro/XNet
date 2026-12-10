@@ -36,6 +36,7 @@
 #define XROUTINE_VECTOR    routine vector
 #define XASYNC(N)          async(N)
 #define XWAIT(N)           wait(N)
+#define XWAIT_QUEUE(N)     wait(N)
 #define XATOMIC            atomic
 #elif defined(XNET_OMP_OL)
 #define XDIR               $omp
@@ -67,7 +68,8 @@
 #define XDECLARE_ALLOC(...) declare target link(__VA_ARGS__)
 #define XROUTINE_SEQ       declare target
 #define XROUTINE_VECTOR    declare target
-#define XASYNC(N)
-#define XWAIT(N)
+#define XASYNC(N)          nowait depend(inout:N)
+#define XWAIT(N)           depend(inout:N)
+#define XWAIT_QUEUE(N)     taskwait depend(inout:N)
 #define XATOMIC            atomic
 #endif

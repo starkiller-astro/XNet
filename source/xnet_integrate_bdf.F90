@@ -364,7 +364,7 @@ Contains
 
     !XDIR XENTER_DATA XASYNC(gpu_queue) &
     !XDIR XCOPYIN(A_pascal,Ainv_pascal,rtol,atol)
-    !XDIR XWAIT(gpu_queue)
+    !XDIR XWAIT_QUEUE(gpu_queue)
 
     !XOMP parallel default(shared)
     If ( .not. allocated(bdf_active) ) Allocate (bdf_active(nzbatchmx))
@@ -528,7 +528,7 @@ Contains
       !XDIR XDELETE(restore,rescale,rebuild,refactor,iterate,converged,eval_rates) &
       !XDIR XDELETE(diag,mult,yrhs,dy,t9rhs,dt9,dvec,del,delp,dcon) &
       !XDIR XDELETE(errorq,acorhat,detect,ldflag)
-      !XDIR XWAIT(gpu_queue)
+      !XDIR XWAIT_QUEUE(gpu_queue)
     EndIf
     If ( allocated(bdf_active) ) Deallocate (bdf_active)
     If ( allocated(retry_ts) ) Deallocate (retry_ts)
@@ -594,7 +594,7 @@ Contains
     If ( allocated(A_pascal) ) Then
       !XDIR XEXIT_DATA XASYNC(gpu_queue) &
       !XDIR XDELETE(A_pascal,Ainv_pascal,rtol,atol)
-      !XDIR XWAIT(gpu_queue)
+      !XDIR XWAIT_QUEUE(gpu_queue)
     EndIf
     If ( allocated(A_pascal) ) Deallocate (A_pascal)
     If ( allocated(Ainv_pascal) ) Deallocate (Ainv_pascal)

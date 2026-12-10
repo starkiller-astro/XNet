@@ -114,11 +114,13 @@ Contains
     testsuite = [ &
       & new_unittest('EOS scalar/vector contract',test_eos_interface), &
       & new_unittest('screening scalar/vector contract',test_screen_interface), &
-      & new_unittest('Helmholtz versus direct Timmes states',test_scientific_states) ]
+      & new_unittest('Helmholtz versus direct Timmes states',test_scientific_states), &
+      & new_unittest('EOS Coulomb control and cutoff',test_coulomb_control) ]
 #else
     testsuite = [ &
       & new_unittest('EOS scalar/vector contract',test_eos_interface), &
-      & new_unittest('screening scalar/vector contract',test_screen_interface) ]
+      & new_unittest('screening scalar/vector contract',test_screen_interface), &
+      & new_unittest('EOS Coulomb control',test_coulomb_control) ]
 #endif
 
     Return
@@ -309,6 +311,188 @@ Contains
 
     Return
   End Subroutine test_scientific_states
+
+  Subroutine test_coulomb_control(error)
+    Use actual_eos_module, Only: actual_eos, actual_eos_cv, actual_eos_eta, actual_eos_finalize, actual_eos_init
+    Use eos_type_module, Only: eos_input_rt, eos_t
+    Use xnet_controls, Only: icoulomb
+    Use xnet_eos, Only: eos_finalize, eos_initialize
+    Implicit None
+
+    Type(error_type), Allocatable, Intent(out) :: error
+    Integer, Parameter :: ncases = 7
+    Real(dp), Parameter :: cutoff_density = 1.7782794100389228e-3_dp
+    ! The last two states reproduce floating-point sensitivity at the energy cutoff and at Gamma=1.
+    Real(dp), Parameter :: temp(ncases) = [1.0e9_dp, 1.0e6_dp, 1.0e4_dp, 1.0e3_dp, 1.2e4_dp, &
+      & 1.443085141062312687e4_dp, 6.18915803973445145e3_dp]
+    Real(dp), Parameter :: rho(ncases) = [1.0e6_dp, 1.0e5_dp, cutoff_density, cutoff_density, cutoff_density, &
+      & 3.388441561392025597e-3_dp, 1.25892541179416611e-6_dp]
+    Real(dp), Parameter :: abar = 4.0_dp, zbar = 2.0_dp, ye = zbar/abar
+    Real(dp) :: cv(2,ncases), eta(2,ncases), detadt(2,ncases)
+    Real(dp) :: coulomb(3), on(3), off(3), expected(3), corrected(3), gamma
+    Real(dp) :: dtemp, drho, derivative(3)
+    Type(eos_t) :: state(2,ncases), restored
+    Integer :: mode, i, j
+    Abstract Interface
+      Subroutine cv_callback(temp,rho,abar,zbar,ye,cv)
+        Import dp
+        Implicit None
+        Real(dp), Intent(in) :: temp,rho,abar,zbar,ye
+        Real(dp), Intent(out) :: cv
+      End Subroutine cv_callback
+    End Interface
+    Procedure(cv_callback), Pointer :: evaluate
+
+    ! Applications can pass the public six-argument procedure as a callback.
+    evaluate => actual_eos_cv
+
+    ! The fixture has already initialized the default provider. Check that
+    ! the provider reads the disabled mode and no-argument EOS initialization restores the default.
+    Do mode = 1, 2
+      If ( mode == 2 ) Then
+        Call eos_finalize
+        icoulomb = -1
+        Call eos_initialize
+      EndIf
+      Do i = 1, ncases
+        state(mode,i)%T = temp(i)
+        state(mode,i)%rho = rho(i)
+        state(mode,i)%abar = abar
+        state(mode,i)%zbar = zbar
+        state(mode,i)%y_e = ye
+        Call actual_eos(eos_input_rt,state(mode,i))
+        Call evaluate(temp(i),rho(i),abar,zbar,ye,cv(mode,i))
+        Call actual_eos_eta(temp(i),rho(i),ye,eta(mode,i),detadt(mode,i))
+      EndDo
+    EndDo
+    Call eos_finalize
+    Call actual_eos_init()
+    restored = state(2,1)
+    Call actual_eos(eos_input_rt,restored)
+    Call actual_eos_finalize
+    icoulomb = 1
+    Call eos_initialize
+    Call check(error,restored%cv == state(1,1)%cv,'no-argument initialization restores Coulomb')
+    If ( allocated(error) ) Return
+
+    Call check(error,all(eta(1,:) == eta(2,:)) .and. all(detadt(1,:) == detadt(2,:)), &
+      & 'pruned electron degeneracy is invariant')
+    If ( allocated(error) ) Return
+    Call check(error,all(state(1,:)%eta == state(2,:)%eta) .and. &
+      & all(state(1,:)%detadt == state(2,:)%detadt),'full electron degeneracy is invariant')
+    If ( allocated(error) ) Return
+
+    Do i = 1, ncases
+      Do mode = 1, 2
+        Call check_close(error,cv(mode,i),state(mode,i)%cv)
+        If ( allocated(error) ) Return
+      EndDo
+      If ( i >= 6 ) Cycle
+
+      ! Use the analytic Coulomb terms to identify each cutoff independently
+      ! and check that switching off removes the whole correction.
+      gamma = helium_coupling(temp(i),rho(i))
+      Call check(error,(gamma < 1.0_dp) .eqv. (i == 1),'weak and strong coupling fixtures')
+      If ( allocated(error) ) Return
+      coulomb = helium_coulomb(temp(i),rho(i))
+      on = [state(1,i)%p,state(1,i)%e,state(1,i)%s]
+      off = [state(2,i)%p,state(2,i)%e,state(2,i)%s]
+      corrected = off + coulomb
+      Select Case (i)
+      Case (3)
+        Call check(error,corrected(1) > 0.0_dp .and. corrected(2) < 0.0_dp,'energy-only cutoff fixture')
+      Case (4)
+        Call check(error,corrected(1) < 0.0_dp,'pressure cutoff fixture')
+      Case Default
+        Call check(error,all(corrected(1:2) > 0.0_dp),'correction stays active')
+      End Select
+      If ( allocated(error) ) Return
+      expected = corrected
+      If ( i == 3 .or. i == 4 ) expected = off
+      Do j = 1, 3
+        Call check_close(error,on(j),expected(j))
+        If ( allocated(error) ) Return
+      EndDo
+
+      ! Centered differences of the analytic correction recover its rho and T
+      ! derivatives. The 1e-4 perturbations keep the samples on the same branch.
+      dtemp = 1.0e-4_dp * temp(i)
+      drho = 1.0e-4_dp * rho(i)
+      derivative = 0.0_dp
+      If ( i /= 3 .and. i /= 4 ) derivative = &
+        & (helium_coulomb(temp(i)+dtemp,rho(i)) - helium_coulomb(temp(i)-dtemp,rho(i))) / (2.0_dp*dtemp)
+      on = [state(1,i)%dpdT,state(1,i)%dedT,state(1,i)%dsdT]
+      off = [state(2,i)%dpdT,state(2,i)%dedT,state(2,i)%dsdT]
+      Do j = 1, 3
+        Call check_close(error,on(j),off(j)+derivative(j),relative_tolerance=1.0e-7_dp)
+        If ( allocated(error) ) Return
+      EndDo
+      derivative = 0.0_dp
+      If ( i /= 3 .and. i /= 4 ) derivative = &
+        & (helium_coulomb(temp(i),rho(i)+drho) - helium_coulomb(temp(i),rho(i)-drho)) / (2.0_dp*drho)
+      on = [state(1,i)%dpdr,state(1,i)%dedr,state(1,i)%dsdr]
+      off = [state(2,i)%dpdr,state(2,i)%dedr,state(2,i)%dsdr]
+      Do j = 1, 3
+        Call check_close(error,on(j),off(j)+derivative(j),relative_tolerance=1.0e-7_dp)
+        If ( allocated(error) ) Return
+      EndDo
+    EndDo
+  End Subroutine test_coulomb_control
+
+  Function helium_coupling(temp,rho) Result(gamma)
+    Implicit None
+    Real(dp), Intent(in) :: temp, rho
+    Real(dp) :: gamma
+    Real(dp), Parameter :: charge = 4.8032042712e-10_dp, avogadro = 6.0221417930e23_dp
+    Real(dp), Parameter :: k = 1.380650424e-16_dp, pi = 3.1415926535897932384_dp
+
+    gamma = (2.0_dp*charge)**2 / (k*temp) * (pi*avogadro*rho/3.0_dp)**(1.0_dp/3.0_dp)
+  End Function helium_coupling
+
+  Function helium_coulomb(temp,rho) Result(correction)
+    ! Yakovlev and Shalybkov uniform-background pressure, energy and entropy for He-4.
+    Implicit None
+    Real(dp), Intent(in) :: temp, rho
+    Real(dp) :: correction(3), gamma, fit, entropy, quarter_power
+    Real(dp), Parameter :: ion_k = 6.0221417930e23_dp * 1.380650424e-16_dp / 4.0_dp
+    Real(dp), Parameter :: weak_power = 1.9885_dp
+
+    gamma = helium_coupling(temp,rho)
+    If ( gamma >= 1.0_dp ) Then
+      quarter_power = gamma**0.25_dp
+      fit = -0.898004_dp*gamma + 0.96786_dp*quarter_power + 0.220703_dp/quarter_power - 0.86097_dp
+      entropy = -3.0_dp*0.96786_dp*quarter_power + 5.0_dp*0.220703_dp/quarter_power &
+        & + 0.86097_dp*(log(gamma)-1.0_dp) + 2.5269_dp
+    Else
+      fit = -3.0_dp*0.288675_dp*gamma**1.5_dp + 0.29561_dp*gamma**weak_power
+      entropy = -0.288675_dp*gamma**1.5_dp + 0.29561_dp*(1.0_dp-1.0_dp/weak_power)*gamma**weak_power
+    EndIf
+    correction(2) = ion_k * temp * fit
+    correction(1) = rho * correction(2) / 3.0_dp
+    correction(3) = ion_k * entropy
+  End Function helium_coulomb
+#else
+  Subroutine test_coulomb_control(error)
+    Use xnet_constants, Only: asig, avn, bok
+    Use xnet_controls, Only: icoulomb
+    Implicit None
+
+    Type(error_type), Allocatable, Intent(out) :: error
+    Real(dp), Parameter :: t9 = 1.0_dp, rho = 1.0e6_dp
+    Real(dp) :: cv_on, cv_off, ye, eta_on, eta_off, detadt_on, detadt_off, expected
+    Real(dp), Parameter :: helium(4) = [0.0_dp, 0.25_dp, 0.0_dp, 0.0_dp]
+
+    Call eos_update(t9,rho,helium,ye,cv_on,eta_on,detadt_on,0.0_dp,1.0_dp,0.0_dp)
+    icoulomb = 0
+    Call eos_update(t9,rho,helium,ye,cv_off,eta_off,detadt_off,0.0_dp,1.0_dp,0.0_dp)
+    icoulomb = 1
+    expected = 1.5_dp * 0.25_dp * bok + 4.0_dp * asig * bok**4 * t9**3 / (rho*avn)
+    Call check_close(error,cv_off,expected)
+    If ( allocated(error) ) Return
+    Call check(error,abs(cv_on-cv_off) > 1.0e-5_dp*cv_off,'Bahcall Coulomb term changes cv')
+    If ( allocated(error) ) Return
+    Call check(error,eta_on == eta_off .and. detadt_on == detadt_off,'Bahcall electron degeneracy is invariant')
+  End Subroutine test_coulomb_control
 #endif
 
   Subroutine check_close(error,actual,expected,absolute_tolerance,relative_tolerance)

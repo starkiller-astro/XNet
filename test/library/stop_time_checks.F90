@@ -8,7 +8,7 @@ Program stop_time_checks
     & t9, t9o, t9t, t9dot, rho, rhoo, rhot, ye, yeo, yet, nt, nto, ntt, ints, intso, &
     & nh, th, t9h, rhoh, yeh, cv, etae, detaedt9
   Use xnet_controls, Only: szbatch, lzactive, iheat, kitmx, iconvc, &
-    & changemx, changemxt, kmon, ktot
+    & changemx, changemxt, kmon, ktot, thermo_file
   Use xnet_integrate, Only: timestep
   Use xnet_integrate_be, Only: solve_be, be_initialize, be_finalize
   Use xnet_integrate_bdf, Only: solve_bdf, bdf_reset, bdf_adjust, bdf_check, q, z, z0, dt_scale, hvec, eta, &
@@ -108,6 +108,9 @@ Program stop_time_checks
   Call timestep(2,mask)
   Call check(tt(1) < saved_stop,'short constant-step override does not inherit stop')
 
+  ! Mirror the standalone driver's allocated file list for the in-memory histories below.
+  Allocate(thermo_file(Size(mask)))
+
   ! A small interior peak triggers feature capture without triggering the variation limit.
   Call reset_state
   iheat = 0
@@ -117,14 +120,14 @@ Program stop_time_checks
     t9h(:,k) = [0.1_dp,0.1001_dp,0.1_dp,0.1_dp]
   EndDo
   Call timestep(2,mask)
-  Call check(tdel(1) == th(2,1)-t(1) .and. tt(1) < saved_stop,'thermo feature discards selected stop')
+  Call check(tdel(1) == th(2,1)-t(1) .and. tt(1) < saved_stop,'standalone four-point peak discards selected stop')
 
   Call reset_state
   iheat = 0
   nh = 2
   t9h(2,:) = 0.12_dp
   Call timestep(2,mask)
-  Call check(tdel(1) < remaining .and. tt(1) == t(1)+tdel(1),'thermo variation discards selected stop')
+  Call check(tdel(1) < remaining .and. tt(1) == t(1)+tdel(1),'standalone two-point ramp discards selected stop')
 
   ! Exercise the branch that revisits the endpoint without finding an interior extremum.
   Call reset_state
@@ -135,6 +138,7 @@ Program stop_time_checks
   EndDo
   Call timestep(2,mask)
   Call check(tt(1) == saved_stop,'flat multi-knot history keeps selected stop')
+  Deallocate(thermo_file)
 
   Call reset_state
   retry_ts = .true.

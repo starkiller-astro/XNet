@@ -4,6 +4,7 @@ Module xnet_controls
 
   Integer, Allocatable :: iaux(:)
   Integer :: idiag = -1
+  Integer :: ineutrino = 0
   Integer :: lun_ab = 0
   Integer :: lun_diag = error_unit
   Integer :: lun_stderr = error_unit

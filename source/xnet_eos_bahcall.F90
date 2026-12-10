@@ -63,7 +63,7 @@ Contains
     ! This routine interfaces with and calls the underlying EoS.
     !-----------------------------------------------------------------------------------------------
     Use xnet_constants, Only: asig, avn, bok, e2, pi, pi2, third, emass, clt, ele_en, hbar
-    Use xnet_controls, Only: iheat, iscrn
+    Use xnet_controls, Only: icoulomb, iheat, iscrn, iweak0
     Use xnet_types, Only: dp
     Implicit None
 
@@ -84,11 +84,12 @@ Contains
     cv = 0.0
     efermkt = 0.0
     defermktdt9 = 0.0
-    If ( iscrn > 0 .or. iheat > 0 ) Then
+    If ( iscrn > 0 .or. iheat > 0 .or. abs(iweak0) == 2 ) Then
 
       bkt = bok*t9
       etae_mb = log(rho*avn*ye * (2.0*pi*hbar**2 / (emass*bkt))**1.5)
       rel_ef = hbar * (3.0*pi2*rho*avn*ye)**third / (emass*clt)
+      ! The log(ft) approximation uses the zero-temperature kinetic Fermi energy.
       efermkt = ele_en * (sqrt(1.0 + rel_ef**2) - 1.0) / bkt
       defermktdt9 = -efermkt/t9
 
@@ -99,17 +100,20 @@ Contains
       erad = asig*bkt*bkt*bkt*bkt / (rho*avn)
       deraddt9 = 4.0*erad / t9
 
-      ae = (3.0 / (4.0*pi*avn*rho*ye))**third ! electron-sphere radius
-      gam = z53bar*e2 / (ae*bkt) ! ionic Coulomb coupling parameter
-      If ( gam >= 1.0 ) Then
-        gam14 = gam**0.25
-        ecoul = (a1*gam + b1*gam14 + c1/gam14 + d1) * bkt * ytot
-        decouldt9 = ecoul/t9 - bok * ytot * (a1*gam + 0.25 * (b1*gam14 - c1/gam14))
-      Else
-        gam32 = gam*sqrt(gam)
-        gamc2 = gam**c2
-        ecoul = (a2*gam32 + b2*gamc2) * bkt * ytot
-        decouldt9 = ecoul/t9 - bok * ytot * (1.5*a2*gam32 + b2*c2*gamc2)
+      decouldt9 = 0.0_dp
+      If ( icoulomb > 0 ) Then
+        ae = (3.0 / (4.0*pi*avn*rho*ye))**third ! electron-sphere radius
+        gam = z53bar*e2 / (ae*bkt) ! ionic Coulomb coupling parameter
+        If ( gam >= 1.0 ) Then
+          gam14 = gam**0.25
+          ecoul = (a1*gam + b1*gam14 + c1/gam14 + d1) * bkt * ytot
+          decouldt9 = ecoul/t9 - bok * ytot * (a1*gam + 0.25 * (b1*gam14 - c1/gam14))
+        Else
+          gam32 = gam*sqrt(gam)
+          gamc2 = gam**c2
+          ecoul = (a2*gam32 + b2*gamc2) * bkt * ytot
+          decouldt9 = ecoul/t9 - bok * ytot * (1.5*a2*gam32 + b2*c2*gamc2)
+        EndIf
       EndIf
       cv = deiondt9 + deraddt9 + decouldt9
     EndIf

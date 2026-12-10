@@ -102,6 +102,8 @@ Module xnet_controls
     Character(80) :: data_dir = ' '               ! Directory containing prepared/raw network files
     Character(80), Allocatable :: inab_files(:)   ! Standalone initial-abundance filenames
     Character(80), Allocatable :: thermo_files(:) ! Standalone thermodynamic-trajectory filenames
+
+    Integer :: icoulomb = 1           ! EOS Coulomb correction: >0 enabled, <=0 disabled
   End Type xnet_controls_t
 
   ! When adding a control, update controls.defaults, validation, runtime application,
@@ -126,6 +128,7 @@ Module xnet_controls
   Integer              :: iweak0       ! Baseline weak-reaction control flag
   Integer, Allocatable :: iweak(:)     ! Per-zone active weak-reaction flag (nzbatchmx)
   Integer              :: iscrn        ! Plasma screening control flag
+  Integer, Protected   :: icoulomb = 1 ! EOS Coulomb correction flag set at initialization
   Integer              :: iprocess     ! Runtime network preprocessing flag
   Real(dp)             :: t9min = 0.01_dp ! Temperature [GK] below which strong reactions are disabled
 
@@ -261,6 +264,10 @@ Contains
       message = 'szone must select an existing zone'
     ElseIf ( controls%isolv /= 1 .and. controls%isolv /= 3 ) Then
       message = 'isolv must be 1 (BE) or 3 (BDF)'
+#ifdef XNET_EOS_HELMHOLTZ
+    ElseIf ( controls%icoulomb <= 0 ) Then
+      message = 'EOS=HELMHOLTZ does not support icoulomb <= 0'
+#endif
     ElseIf ( controls%ijac < 1 ) Then
       message = 'ijac must be positive'
     ElseIf ( controls%nzbatchmx < 1 .or. controls%kitmx < 1 .or. controls%kstmx < 1 ) Then
@@ -275,6 +282,10 @@ Contains
       message = 't9nse must be nonnegative'
     ElseIf ( controls%tolc <= 0.0_dp .or. controls%tolm <= 0.0_dp .or. controls%ymin < 0.0_dp ) Then
       message = 'integration tolerances must be positive and ymin nonnegative'
+    ElseIf ( controls%isolv == 3 .and. ( controls%iconvc < 0 .or. controls%iconvc > 3 ) ) Then
+      message = 'BDF iconvc must be between 0 and 3'
+    ElseIf ( controls%isolv == 3 .and. controls%yacc == 0.0_dp .and. controls%ymin == 0.0_dp ) Then
+      message = 'BDF requires yacc or ymin to be positive'
     Else
       ierr = 0
     EndIf
@@ -282,15 +293,17 @@ Contains
     Return
   End Subroutine validate_xnet_controls
 
-  Subroutine validate_standalone_controls(controls,ierr,message)
+  Subroutine validate_standalone_controls(controls,ierr,message,nse_from_stdin)
     !-----------------------------------------------------------------------------------------------
     ! Validate common controls plus the nuclear data directory and per-zone abundance/trajectory
-    ! input file pairs required by the standalone XNet driver.
+    ! input file pairs required by the standalone XNet driver. The NSE calculator may omit both lists
+    ! after normalization has sized the arrays.
     !-----------------------------------------------------------------------------------------------
     Implicit None
 
     ! Input arguments
     Type(xnet_controls_t), Intent(in) :: controls
+    Logical, Optional, Intent(in) :: nse_from_stdin
 
     ! Output arguments
     Integer, Intent(out) :: ierr
@@ -301,6 +314,12 @@ Contains
 
     Call validate_xnet_controls(controls,ierr,message)
     If ( ierr /= 0 ) Return
+
+    If ( present(nse_from_stdin) ) Then
+      If ( nse_from_stdin .and. len_trim(controls%data_dir) > 0 .and. &
+        & size(controls%inab_files) >= controls%nzone .and. size(controls%thermo_files) >= controls%nzone .and. &
+        & all(len_trim(controls%inab_files) == 0) .and. all(len_trim(controls%thermo_files) == 0) ) Return
+    EndIf
 
     ierr = 1
     If ( len_trim(controls%data_dir) == 0 ) Then
@@ -374,6 +393,7 @@ Contains
     ymin          = controls%ymin
     tdel_maxmult  = controls%tdel_maxmult
     iheat         = controls%iheat
+    icoulomb      = controls%icoulomb
     changemxt     = controls%changemxt
     tolt9         = controls%tolt9
     t9nse         = controls%t9nse
@@ -417,13 +437,13 @@ Contains
 
     !XDIR XENTER_DATA XASYNC(gpu_queue) &
     !XDIR XCREATE(lzactive,iweak,kmon,ktot)
-    !XDIR XWAIT(gpu_queue)
+    !XDIR XWAIT_QUEUE(gpu_queue)
     !XOMP end parallel
 
     Return
   End Subroutine controls_initialize
 
-  Subroutine apply_standalone_controls(controls,data_dir)
+  Subroutine apply_standalone_controls(controls,data_dir,nse_from_stdin)
     !-----------------------------------------------------------------------------------------------
     ! Validate and apply controls for the standalone driver, including per-zone input filenames.
     ! Terminates on invalid configuration.
@@ -433,6 +453,7 @@ Contains
 
     ! Input arguments
     Type(xnet_controls_t), Intent(in) :: controls
+    Logical, Optional, Intent(in) :: nse_from_stdin
 
     ! Output arguments
     Character(*), Intent(out) :: data_dir
@@ -441,7 +462,7 @@ Contains
     Character(256) :: message
     Integer :: ierr
 
-    Call validate_standalone_controls(controls,ierr,message)
+    Call validate_standalone_controls(controls,ierr,message,nse_from_stdin)
     If ( ierr /= 0 ) Call xnet_terminate(trim(message))
 
     Call controls_initialize(controls,ierr,message)
@@ -465,7 +486,7 @@ Contains
     If ( allocated(lzactive) ) Then
       !XDIR XEXIT_DATA XASYNC(gpu_queue) &
       !XDIR XDELETE(lzactive,iweak,kmon,ktot)
-      !XDIR XWAIT(gpu_queue)
+      !XDIR XWAIT_QUEUE(gpu_queue)
     EndIf
     If ( allocated(zone_id) )     Deallocate (zone_id)
     If ( allocated(iweak) )       Deallocate (iweak)
@@ -490,12 +511,15 @@ Contains
   ! Standalone Namelist I/O and MPI Broadcast
   !=================================================================================================
 
-  Subroutine read_controls(data_dir)
+  Subroutine read_controls(data_dir,nse_from_stdin)
     !-----------------------------------------------------------------------------------------------
     ! Read, validate, broadcast, and apply standalone controls from controls.nml.
     !-----------------------------------------------------------------------------------------------
     Use xnet_util, Only: xnet_terminate
     Implicit None
+
+    ! Input arguments
+    Logical, Optional, Intent(in) :: nse_from_stdin
 
     ! Output arguments
     Character(80), Intent(out) :: data_dir
@@ -505,14 +529,14 @@ Contains
     Character(256) :: message
     Integer :: ierr
 
-    Call read_xnet_controls(controls,standalone_controls_file,ierr,message)
+    Call read_xnet_controls(controls,standalone_controls_file,ierr,message,nse_from_stdin)
     If ( ierr /= 0 ) Call xnet_terminate(trim(message))
-    Call apply_standalone_controls(controls,data_dir)
+    Call apply_standalone_controls(controls,data_dir,nse_from_stdin)
 
     Return
   End Subroutine read_controls
 
-  Subroutine read_xnet_controls(controls,filename,ierr,message)
+  Subroutine read_xnet_controls(controls,filename,ierr,message,nse_from_stdin)
     !-----------------------------------------------------------------------------------------------
     ! Initialize default controls on the I/O rank, read the root namelist and any layered
     ! include_files, normalize standalone filename arrays, validate standalone requirements, and
@@ -524,6 +548,7 @@ Contains
 
     ! Input arguments
     Character(*), Intent(in) :: filename
+    Logical, Optional, Intent(in) :: nse_from_stdin
 
     ! Output arguments
     Type(xnet_controls_t), Intent(out) :: controls
@@ -544,8 +569,8 @@ Contains
       If ( len_trim(message) == 0 ) Then
         Call read_controls_file(controls,normalized_filename,1,ancestor_paths,message)
       EndIf
-      If ( len_trim(message) == 0 ) Call normalize_xnet_controls(controls,message)
-      If ( len_trim(message) == 0 ) Call validate_standalone_controls(controls,ierr,message)
+      If ( len_trim(message) == 0 ) Call normalize_xnet_controls(controls,message,nse_from_stdin)
+      If ( len_trim(message) == 0 ) Call validate_standalone_controls(controls,ierr,message,nse_from_stdin)
       If ( len_trim(message) /= 0 ) ierr = 1
     EndIf
 
@@ -581,6 +606,7 @@ Contains
       Write(lun_out,'(a,i0,a)')      '  nzone = ',nzone,','
       Write(lun_out,'(a,i0,a)')      '  iweak0 = ',iweak0,','
       Write(lun_out,'(a,i0,a)')      '  iscrn = ',iscrn,','
+      Write(lun_out,'(a,i0,a)')      '  icoulomb = ',icoulomb,','
       Write(lun_out,'(a,i0,a)')      '  iprocess = ',iprocess,','
       Write(lun_out,'(a,i0,a)')      '  nzbatchmx = ',nzbatchmx,','
       Write(lun_out,'(a,i0,a)')      '  isolv = ',isolv,','
@@ -658,6 +684,7 @@ Contains
     Call parallel_bcast(controls%nzone)
     Call parallel_bcast(controls%iweak0)
     Call parallel_bcast(controls%iscrn)
+    Call parallel_bcast(controls%icoulomb)
     Call parallel_bcast(controls%iprocess)
     Call parallel_bcast(controls%nzbatchmx)
     Call parallel_bcast(controls%isolv)
@@ -720,12 +747,12 @@ Contains
     Character(80) :: description(3), ev_file_base, bin_file_base, data_dir
     Character(80), Allocatable :: inab_files(:), thermo_files(:)
     Character(5), Allocatable :: output_nuclei(:)
-    Integer :: szone, nzone, iweak0, iscrn, iprocess, nzbatchmx
+    Integer :: szone, nzone, iweak0, iscrn, icoulomb, iprocess, nzbatchmx
     Integer :: isolv, kstmx, kitmx, ijac, iconvc
     Integer :: iheat, ineutrino, idiag, itsout, nnucout
     Real(dp) :: changemx, yacc, tolm, tolc, ymin, tdel_maxmult
     Real(dp) :: changemxt, tolt9, t9nse
-    Namelist /xnet_controls/ description, szone, nzone, iweak0, iscrn, iprocess, nzbatchmx, isolv, &
+    Namelist /xnet_controls/ description, szone, nzone, iweak0, iscrn, icoulomb, iprocess, nzbatchmx, isolv, &
       & kstmx, kitmx, ijac, iconvc, changemx, yacc, tolm, tolc, ymin, tdel_maxmult, iheat, &
       & changemxt, tolt9, t9nse, ineutrino, idiag, itsout, ev_file_base, bin_file_base, data_dir, &
       & nnucout, output_nuclei, inab_files, thermo_files, include_files
@@ -840,6 +867,7 @@ Contains
     nzone         = controls%nzone
     iweak0        = controls%iweak0
     iscrn         = controls%iscrn
+    icoulomb      = controls%icoulomb
     iprocess      = controls%iprocess
     nzbatchmx     = controls%nzbatchmx
     isolv         = controls%isolv
@@ -900,6 +928,7 @@ Contains
     controls%nzone         = nzone
     controls%iweak0        = iweak0
     controls%iscrn         = iscrn
+    controls%icoulomb      = icoulomb
     controls%iprocess      = iprocess
     controls%nzbatchmx     = nzbatchmx
     controls%isolv         = isolv
@@ -957,13 +986,16 @@ Contains
     Return
   End Subroutine read_controls_file
 
-  Subroutine normalize_xnet_controls(controls,message)
+  Subroutine normalize_xnet_controls(controls,message,nse_from_stdin)
     !-----------------------------------------------------------------------------------------------
     ! Resize standalone input filename arrays to nzone, verify paired entries, and expand a single
     ! ASCII input-file pair to one numbered pair per zone when nzone > 1.
     !-----------------------------------------------------------------------------------------------
     Use xnet_util, Only: name_ordered
     Implicit None
+
+    ! Input arguments
+    Logical, Optional, Intent(in) :: nse_from_stdin
 
     ! Input/Output arguments
     Type(xnet_controls_t), Intent(inout) :: controls
@@ -988,6 +1020,11 @@ Contains
 
     Call resize_input_controls(controls,controls%nzone,message)
     If ( len_trim(message) /= 0 ) Return
+
+    ! The stdin-driven NSE calculator may omit both filename lists.
+    If ( present(nse_from_stdin) ) Then
+      If ( nse_from_stdin .and. max(last_inab_index,last_thermo_index) == 0 ) Return
+    EndIf
 
     ! Verify that every zone with an input filename supplies both abundance and thermo files.
     last_input_index = 0

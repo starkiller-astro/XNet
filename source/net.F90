@@ -142,7 +142,7 @@ Program net
 
   !XDIR XENTER_DATA XASYNC(gpu_queue) &
   !XDIR XCOPYIN(denu)
-  !XDIR XWAIT(gpu_queue)
+  !XDIR XWAIT_QUEUE(gpu_queue)
 
   stop_timer = xnet_wtime()
   timer_setup = timer_setup + stop_timer
@@ -247,7 +247,7 @@ Program net
 
   !XDIR XEXIT_DATA XASYNC(gpu_queue) &
   !XDIR XDELETE(denu)
-  !XDIR XWAIT(gpu_queue)
+  !XDIR XWAIT_QUEUE(gpu_queue)
 
   Deallocate (abund_desc,thermo_desc,denu)
 

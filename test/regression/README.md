@@ -83,7 +83,9 @@ failures; and out-of-policy values or invariants as comparison failures.
 readers already use; these tests skip when NumPy is absent. Run them with:
 
 ```bash
-python3 -m pytest test/regression/test_history_readers.py --xnet-executable=/path/to/xnet
+python3 -m pytest test/regression/test_history_readers.py \
+    --xnet-executable="$PWD/build/regression-serial/bin/xnet" \
+    --xnse-executable="$PWD/build/regression-serial/bin/xnse"
 ```
 
 The test writes fresh one-zone public alpha histories with zero, two (reordered),
@@ -94,15 +96,34 @@ empty and single-step histories, zero fluxes, and the older five-scalar binary
 layout using modified copies of fresh records. Corrupt record trailers,
 truncation, foreign byte order, and eight-byte markers must raise `ValueError`.
 
+The standalone SN160 case reads the binary history from `xnse` and checks the
+species, composition, and current six-scalar step layout with zero `sqnu`.
+
 `read_ts_file` supports native-endian four-byte sequential record markers and
 integers with eight-byte reals. It consumes the current `sqnu` scalar without
-adding it to the established ten-item return tuple. The five-scalar layout
-still written by `nse_slice` is recognized by its record length. Other compiler
+adding it to the established ten-item return tuple. It recognizes the historical
+five-scalar layout by its record length. Other compiler
 record conventions (including split subrecords), byte orders, and layouts are
 unsupported. `last=True` checks the headers, file-length alignment, and final
 record; it does not scan intervening step records. The ASCII reader follows
 the fixed widths in `xnet_output`, handles any selected species count, and
 exposes the two iteration counters as `I` and `t` in the structured data.
+
+## Standalone neutrino rates
+
+`test_standalone_neutrinos.py` generates a six-nucleus network and incident
+neutrino histories, then runs the standalone executable with preprocessing
+enabled. It compares the diagnostic rates for types 7–10 with analytic
+flux-times-cross-section values. It also checks zero and omitted channels,
+interpolation through activation and deactivation, invalid enabled histories,
+the weak-rate gate, partial omission on a reused worker lane, and the
+self-heating temperature derivative inside and outside the partition-function
+grid using finite differences. Run it with both an optimized build
+and a build that traps invalid floating-point operations:
+
+```bash
+python3 -m pytest test/regression/test_standalone_neutrinos.py --xnet-executable=/path/to/xnet
+```
 
 ## Comparison policy and reference status
 
@@ -171,6 +192,28 @@ L-infinity stay at `1e-9`). The
 `bdf_sn160` printed sum allows `5.4e-7`, derived from the Intel deviation of
 `3.556e-7` by the rule below. Each reference records the runs in
 `field_updates`.
+
+Building the hosted executables for the fixed target `-march=x86-64-v3`
+(PR #268) did not remove the dependence: Intel Xeon 6975P-C and AMD EPYC 7763
+runners still produced different `bdf_sn160`, `heat_sn160`, `heat_alpha` and
+`nse_sn160` output. The likely cause is glibc's vectorized `log`, which starts
+from the CPU's approximate-reciprocal instruction. The hosted workflows
+therefore keep `-march=native`. On the Intel runner, the fixed-target build
+moved `bdf_sn160` zone 1 ni56 by `2.187e-5`. CI does not use that build; the
+observed runs of the `-march=native` build passed the previous `2e-5`
+selected-species and L-infinity limits. The `bdf_sn160` selected-species
+tolerance and L-infinity limit are `3.3e-5`, derived by the rule below from
+the zone 1 deviation. Zones 2-6 use the same value as a case-wide margin
+chosen by the maintainer, not from per-zone observations.
+
+The `bdf_sn160` L1 limit stays `5e-5`. Because the printed-sum limit (at most
+`7.3e-7`) also applies, and L1 >= 2 * L-infinity - |change in the printed sum|,
+every passing result has L-infinity at most about `2.54e-5`, whether or not the
+change conserves mass. The `3.3e-5` selected-species and L-infinity limits
+therefore never decide a result on their own; they add diagnostic lines when
+another check fails. Raising L1 later would make them decide again. The L1 of
+the Intel fixed-target run was not logged; by the same bound it was at least
+`4.30e-5`.
 
 Each reference records characterized final step counts for diagnosis:
 `tnsn_alpha` records 2841 for every zone, `heat_alpha` records 654, 600, 553,
@@ -321,6 +364,7 @@ compares directly with one, then adds the same cross-canonical envelope.
 | `bdf_sn160` z3 printed sum | `4.696526643e-7` | `5e-13` | `7.0447949645e-7` | `7.1e-7` |
 | `bdf_sn160` z3 normalization to one | canonical offset `3.01014263357e-5` plus `4.696526643e-7` | `5e-13` | `3.080590583215e-5` | `3.1e-5` |
 | `bdf_sn160` z2 printed sum (Intel Xeon 6975P-C runner, screening-corrected reference) | `3.556119479e-7` | `5e-13` | `5.334184218e-7` | `5.4e-7` |
+| `bdf_sn160` all-zone selected species and L-infinity (z1 `ni56`, Intel Xeon 6975P-C runner, `-march=x86-64-v3` build) | `2.187e-5` | `5e-9` | `3.2810e-5` | `3.3e-5` |
 
 The `tnsn_torch47` selected setting remains one zone-wide `all_selected`
 coefficient because that is the existing smallest supported category. All

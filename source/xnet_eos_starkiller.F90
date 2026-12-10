@@ -19,13 +19,14 @@ Contains
     ! The standalone provider owns its EOS tables. Composition metadata is
     ! supplied once for adapters that map individual network species.
     Use actual_eos_module, Only: actual_eos_init
+    Use xnet_controls, Only: icoulomb
     Implicit None
 
     Integer, Intent(in) :: nspecies
     Character(*), Intent(in) :: names(nspecies)
     Real(dp), Intent(in) :: a(nspecies), z(nspecies)
 
-    Call actual_eos_init()
+    Call actual_eos_init(icoulomb > 0)
     Return
   End Subroutine xnet_eos_interface_initialize
 

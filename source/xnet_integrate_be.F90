@@ -582,7 +582,7 @@ Contains
       !XDIR XDELETE(inr,mykts,lzstep) &
       !XDIR XDELETE(iterate,eval_rates,rebuild,testc,testc2,testm,testn,toln) &
       !XDIR XDELETE(xtot,xtot_init,rdt,mult,yrhs,dy,reldy,t9rhs,dt9,relt9)
-      !XDIR XWAIT(gpu_queue)
+      !XDIR XWAIT_QUEUE(gpu_queue)
     EndIf
     Nullify(testn)
     If ( allocated(inr) ) Deallocate (inr)

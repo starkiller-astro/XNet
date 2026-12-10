@@ -686,16 +686,16 @@ def test_cray_wrapper_preserves_fortran_and_expands_variadic_macros(
         "Implicit None\n"
         "!XDIR declare target\n"
         'character(len=*), parameter :: joined = "a" // "b"\n'
-        "integer :: first, second\n"
-        "!XDIR XENTER_DATA XASYNC(1) &\n"
+        "integer :: first, second, queue\n"
+        "!XDIR XENTER_DATA XASYNC(queue) &\n"
         "!XDIR XCOPYIN(probe)\n"
-        "!XDIR XUPDATE XWAIT(1) &\n"
+        "!XDIR XUPDATE XWAIT(queue) &\n"
         "!XDIR XHOST(probe)\n"
-        "!XDIR XWAIT(1)\n"
+        "!XDIR XWAIT_QUEUE(queue)\n"
         "!XDIR parallel &\n"
         "!XDIR XPRESENT(probe) &\n"
         "!XDIR XPRIVATE(first,second)\n"
-        "!XDIR XLOOP(1) XASYNC(1) &\n"
+        "!XDIR XLOOP(1) XASYNC(queue) &\n"
         "!XDIR XPRESENT(probe)\n"
         "Do first = 1, 1\n"
         "EndDo\n"
@@ -747,14 +747,17 @@ def test_cray_wrapper_preserves_fortran_and_expands_variadic_macros(
     normalized = "\n".join(" ".join(line.split()) for line in preprocessed.splitlines())
     assert 'joined = "a" // "b"' in preprocessed
     assert preprocessed.index("Implicit None") < preprocessed.index("!$omp declare target")
-    assert "!$omp target enter data &" in normalized
-    assert "!$omp target update &" in normalized
+    # The OpenACC queue maps to OpenMP target tasks on the queue variable (issue 65).
+    assert "!$omp target enter data nowait depend(inout:queue) &" in normalized
+    assert "!$omp target update depend(inout:queue) &" in normalized
+    assert "\n!$omp taskwait depend(inout:queue)\n" in normalized
     assert "!$omp from(probe)" in preprocessed
     assert "!$omp parallel &" in normalized
     assert "!$omp private(first,second)" in preprocessed
-    assert "!$omp target teams distribute parallel do simd collapse(1)" in normalized
+    assert "!$omp target teams distribute parallel do simd collapse(1) nowait depend(inout:queue) &" in normalized
     assert "!present" not in preprocessed
-    assert "nowait" not in preprocessed
+    assert normalized.count("nowait depend(inout:queue)") == 2
+    assert "\n!$omp depend(" not in normalized
     assert "barrier" not in preprocessed
     assert "\n!$omp\n" not in preprocessed
     assert "!$omp nothing" not in preprocessed

@@ -27,6 +27,7 @@ Contains
       & new_unittest('abundance vector mask', test_y_moment_vector), &
       & new_unittest('neutrino interpolation', test_nnu_flux), &
       & new_unittest('neutrino history and rate lifetimes', test_nnu_lifetimes), &
+      & new_unittest('disabled neutrino rate with seeded history', test_disabled_nnu_rate), &
       & new_unittest('NSE unscreened states', test_nse_unscreened), &
       & new_unittest('NSE supplied guess repeatability', test_nse_repeatability), &
       & new_unittest('NSE screened behavior', test_nse_screened), &
@@ -343,6 +344,42 @@ Contains
 
     Return
   End Subroutine test_nnu_lifetimes
+
+  Subroutine test_disabled_nnu_rate(error)
+    Use xnet_conditions, Only: th
+    Use xnet_controls, Only: ineutrino
+    Use xnet_nnu, Only: nnu_initialize, nnu_rates_initialize, nnu_finalize, nnu_rate, &
+      & nnuspec, ntnu, tmevnu, fluxcms, nuspec, sigmanu
+    Implicit None
+
+    Type(error_type), Allocatable, Intent(out) :: error
+    Integer :: saved_ineutrino
+    Real(dp) :: disabled(1,nnuspec,3), enabled(1,nnuspec,3)
+
+    saved_ineutrino = ineutrino
+    Call initialize_zone_fixture
+    Call nnu_initialize(size(th,1))
+    Call nnu_rates_initialize(1)
+    fluxcms(1,1,1) = 1.0e40_dp
+    tmevnu(1,1,1) = 4.0_dp
+    Allocate (nuspec(1),sigmanu(1,ntnu))
+    nuspec = 1
+    sigmanu = 2.0_dp
+
+    ineutrino = 0
+    Call nnu_rate(1,th(1,:),disabled)
+    ineutrino = 1
+    Call nnu_rate(1,th(1,:),enabled)
+
+    Call nnu_finalize
+    ineutrino = saved_ineutrino
+
+    Call check(error,enabled(1,1,1),0.02_dp,thr=tolerance)
+    If ( allocated(error) ) Return
+    Call check(error,all(disabled == 0.0_dp))
+
+    Return
+  End Subroutine test_disabled_nnu_rate
 
   Subroutine test_nnu_flux(error)
     Use xnet_nnu, Only: nnuspec, nnu_flux

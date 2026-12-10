@@ -139,6 +139,56 @@ $(BUILD_DIR)/failure_consumer: $(BUILD_DIR)/failure_consumer.o $(BUILD_DIR)/cons
 $(BUILD_DIR)/gpu_consumer: $(BUILD_DIR)/gpu_consumer.o $(BUILD_DIR)/consumer_fixture.o $(XNET_ARCHIVE)
 	$(XNET_LDR) $(XNET_LDFLAGS) $(GPU_HOST_OPENMP_FLAGS) -o '$@' $(filter %.o,$^) $(XNET_ARCHIVE) $(XNET_LIBS)
 
+.PHONY: gpu-lifecycle-probe
+gpu-lifecycle-probe: $(BUILD_DIR)/gpu_lifecycle_probe
+
+$(BUILD_DIR)/gpu_lifecycle_probe.f90: gpu_lifecycle_probe.F90 ../../source/xnet_macros.fh $(XNET_CONFIG) | $(BUILD_DIR)
+	@test '$(XNET_MPI_MODE)' = OFF || { echo 'gpu-lifecycle-probe requires MPI_MODE=OFF'; exit 2; }
+	@case '$(XNET_CPPFLAGS)' in *-DXNET_LA_CUBLAS*|*-DXNET_LA_ROCM*) ;; *) echo 'gpu-lifecycle-probe requires cuBLAS or ROCm' >&2; exit 2 ;; esac
+	$(XNET_CPP) -P -C -nostdinc $(XNET_CPPFLAGS) '$<' > '$@.tmp' && mv '$@.tmp' '$@'
+
+$(BUILD_DIR)/gpu_lifecycle_probe.o: $(BUILD_DIR)/gpu_lifecycle_probe.f90 $(XNET_CONFIG)
+	$(XNET_FC) $(XNET_FFLAGS) $(XNET_MODFLAGS) -c '$<' -o '$@'
+
+ifneq ($(findstring -DXNET_LA_CUBLAS,$(XNET_CPPFLAGS)),)
+$(BUILD_DIR)/gpu_lifecycle_cublas.o: gpu_lifecycle_cublas.c | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -c '$<' -o '$@'
+
+$(BUILD_DIR)/gpu_lifecycle_probe: $(BUILD_DIR)/gpu_lifecycle_cublas.o
+$(BUILD_DIR)/gpu_lifecycle_probe: LIFECYCLE_LDFLAGS = -Wl,--wrap=cublasDgetrfBatched,--wrap=cublasDgetrsBatched
+endif
+
+$(BUILD_DIR)/gpu_lifecycle_probe: $(BUILD_DIR)/gpu_lifecycle_probe.o $(XNET_ARCHIVE)
+	$(XNET_LDR) $(XNET_LDFLAGS) $(LIFECYCLE_LDFLAGS) -o '$@' $(filter %.o,$^) $(XNET_ARCHIVE) $(XNET_LIBS)
+
+# The MPI caller initializes and finalizes MPI itself. An MPI_MODE=ON library
+# exports its MPI wrapper as XNET_FC; build an MPI_MODE=OFF reference caller
+# with MPI_FC=mpifort and pass it as MPI_REFERENCE to compare results.
+MPI_FC ?= $(XNET_FC)
+MPIEXEC ?= mpirun
+MPIEXEC_FLAGS ?=
+MPI_RANKS ?= 1 2 4
+MPI_REFERENCE ?=
+XNET_MPI_MODE := $(shell sed -n 's/^MPI_MODE=//p' '$(dir $(XNET_CONFIG))config.txt')
+.PHONY: mpi-test
+ifeq ($(XNET_MPI_MODE),ON)
+mpi-test: $(BUILD_DIR)/mpi_consumer
+	python3 -B run_mpi_tests.py --executable '$<' --work-dir '$(BUILD_DIR)/mpi-runs' \
+	  --ranks '$(MPI_RANKS)' --mpiexec '$(MPIEXEC)' --mpiexec-flags='$(MPIEXEC_FLAGS)' \
+	  $(if $(MPI_REFERENCE),--reference-executable '$(MPI_REFERENCE)') \
+	  $(if $(findstring -DXNET_GPU,$(XNET_CPPFLAGS)),--gpu)
+else
+# Check before compiling: an MPI_MODE=OFF XNET_FC is usually not an MPI wrapper.
+mpi-test:
+	@echo 'mpi-test requires an MPI_MODE=ON library' >&2; exit 2
+endif
+
+$(BUILD_DIR)/mpi_consumer.o: mpi_consumer.F90 $(BUILD_DIR)/consumer_fixture.o $(XNET_CONFIG)
+	$(MPI_FC) $(XNET_FFLAGS) $(XNET_MODFLAGS) -I$(BUILD_DIR) -c '$<' -o '$@'
+
+$(BUILD_DIR)/mpi_consumer: $(BUILD_DIR)/mpi_consumer.o $(BUILD_DIR)/consumer_fixture.o $(XNET_ARCHIVE)
+	$(MPI_FC) $(XNET_LDFLAGS) -o '$@' $(filter %.o,$^) $(XNET_ARCHIVE) $(XNET_LIBS)
+
 # The simulated resource calls never enter the normal caller module directory.
 $(BUILD_DIR)/cleanup:
 	mkdir -p '$@'
@@ -171,13 +221,13 @@ GPU_FINALIZE_OPENACC := $(BUILD_DIR)/gpu-finalize-openacc/consumer
 .PHONY: gpu-finalize-test
 gpu-finalize-test: $(GPU_FINALIZE_CUDA) $(GPU_FINALIZE_HIP) $(GPU_FINALIZE_OPENACC)
 	@set -e; for executable in $(GPU_FINALIZE_CUDA) $(GPU_FINALIZE_HIP); do \
-	  for scenario in stream blas solver both borrowed mixed-blas mixed-solver \
+	  for scenario in readiness stream blas solver both borrowed mixed-blas mixed-solver \
 	    init-create-stream init-create-blas init-create-solver init-associate-blas init-associate-solver \
 	    init-blas-retry init-solver-retry init-stream-retry init-borrowed init-persistent init-malformed; do \
 	    "$$executable" "$$scenario"; \
 	  done; \
 	done
-	@set -e; for scenario in openacc-zero openacc-one openacc-positive openacc-sync openacc-noval \
+	@set -e; for scenario in readiness openacc-zero openacc-one openacc-positive openacc-sync openacc-noval \
 	  openacc-invalid2 openacc-invalid3 openacc-invalid5 openacc-sync-borrowed \
 	  openacc-noval-borrowed openacc-noval-rollback; do \
 	  "$(GPU_FINALIZE_OPENACC)" "$$scenario"; \

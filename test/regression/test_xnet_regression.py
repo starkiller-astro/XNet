@@ -2267,6 +2267,56 @@ def test_bdf_sn160_hosted_cpu_printed_sum_is_bounded() -> None:
     assert "L1" not in diagnostics
 
 
+def test_bdf_sn160_hosted_cpu_selected_species_is_bounded() -> None:
+    reference = replace(
+        load_reference(bdf_sn160_case(REPOSITORY_ROOT).reference), expected_zones=(1,)
+    )
+    assert reference.composition_norm_limits is not None
+    state = _state_from_reference(reference, 1)
+    assert "ni56" in reference.mass_fraction_tolerances[1]
+    assert "fe56" not in reference.mass_fraction_tolerances[1]
+
+    # Intel Xeon 6975P-C run 47239501049, -march=x86-64-v3 build: zone 1 ni56
+    # 2.187e-5 above the reference. The unselected fe56 takes the opposite
+    # change, so the printed sum is unchanged.
+    hosted_state = _move_mass_fraction(state, "fe56", "ni56", 2.187e-5)
+    compare_final_states((hosted_state,), reference)
+
+    # The previous 2e-5 selected-species and L-infinity limits reject it.
+    previous_limits = replace(
+        reference,
+        mass_fraction_tolerances={
+            zone: {
+                species: replace(bounds, atol=2.0e-5)
+                for species, bounds in tolerances.items()
+            }
+            for zone, tolerances in reference.mass_fraction_tolerances.items()
+        },
+        composition_norm_limits={
+            zone: replace(limits, linf=2.0e-5)
+            for zone, limits in reference.composition_norm_limits.items()
+        },
+    )
+    with pytest.raises(ComparisonFailure) as failure:
+        compare_final_states((hosted_state,), previous_limits)
+    diagnostics = str(failure.value)
+    assert "ni56 mass fraction" in diagnostics
+    assert "L-infinity" in diagnostics
+    assert "L1" not in diagnostics
+
+    # L1 (5e-5) limits a mass-conserving change to about 2.5e-5, so a 3.0e-5
+    # change fails on L1 although it is within the 3.3e-5 selected-species and
+    # L-infinity limits.
+    with pytest.raises(ComparisonFailure) as failure:
+        compare_final_states(
+            (_move_mass_fraction(state, "fe56", "ni56", 3.0e-5),), reference
+        )
+    diagnostics = str(failure.value)
+    assert "L1" in diagnostics
+    assert "ni56 mass fraction" not in diagnostics
+    assert "L-infinity" not in diagnostics
+
+
 @pytest.mark.parametrize(
     ("index", "replacement", "message"),
     (

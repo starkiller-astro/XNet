@@ -556,7 +556,7 @@
   },
   "mass_fraction_tolerances": {
     "all_selected": {
-      "atol": 2e-05,
+      "atol": 3.3e-05,
       "rtol": 0,
       "exact": false
     }
@@ -583,7 +583,7 @@
   },
   "composition_norm_limits": {
     "l1": 5e-05,
-    "linf": 2e-05
+    "linf": 3.3e-05
   },
   "mass_fractions": {
     "n": {
@@ -1938,6 +1938,26 @@
         46569758961
       ],
       "maintainer_approval": "https://github.com/jaharris87/XNet/pull/255"
+    },
+    "hosted_cpu_selected_species": {
+      "generated_on": "2026-12-04",
+      "scope": {
+        "zones": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6
+        ],
+        "selected_species_atol": 3.3e-05,
+        "linf": 3.3e-05
+      },
+      "reason": "Hosted runner hardware moves the BDF trajectory. In run 47239501049 attempt 1, an Intel Xeon 6975P-C runner with the executables built for -march=x86-64-v3 produced a zone 1 ni56 mass fraction of 5.802314300e-01, 2.187e-5 from this reference, failing the 2e-5 selected-species and L-infinity limits; attempt 2 of the same build on an AMD EPYC 7763 runner passed. The fixed target did not give identical output on Intel and AMD runners, so the hosted workflows keep -march=native. With -march=native, 2e-5 passed against the current reference on AMD EPYC 9V74 and Intel Xeon 6975P-C runners, and against earlier reference values on AMD EPYC 9V45 and Intel Xeon Platinum 8573C runners. The all-zone selected-species tolerance and the L-infinity limit, previously 2e-5, are 3.3e-5 by the README rule: 1.5 * 2.187e-5 plus half a printed unit (5e-9), rounded up to two significant digits. The L1 limit stays 5e-5. Because the printed-sum limit (at most 7.3e-7) also applies, and L1 >= 2 * L-infinity - |change in the printed sum|, every passing result has L-infinity at most about 2.54e-5, whether or not the change conserves mass. The 3.3e-5 selected-species and L-infinity limits therefore never decide a result on their own; they add diagnostic lines when another check fails. Raising L1 later would make them decide again. The L1 of the Intel run was not logged; by this bound it was at least 4.30e-5. Reference values and the L1, printed-sum and normalization limits are unchanged.",
+      "source_runs": [
+        47239501049
+      ],
+      "maintainer_approval": "https://github.com/jaharris87/XNet/pull/268#issuecomment-7421517701"
     }
   }
 }

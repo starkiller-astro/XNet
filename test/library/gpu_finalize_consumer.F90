@@ -62,7 +62,7 @@ End Module gpu_finalize_vendor
 
 Program gpu_finalize_consumer
   Use, Intrinsic :: iso_c_binding, Only: C_PTR, C_NULL_PTR, C_Associated
-  Use xnet_gpu, Only: gpu_initialize, gpu_finalize, xnet_gpu_t, mydevice, stream
+  Use xnet_gpu, Only: gpu_initialize, gpu_finalize, gpu_check_device, xnet_gpu_t, mydevice, stream
   Use xnet_controls, Only: tid, myid
 #ifdef TEST_OPENACC
   Use xnet_controls, Only: gpu_queue
@@ -111,6 +111,8 @@ Program gpu_finalize_consumer
 #endif
   Case ('stream')
     Call retry_one(resource_stream)
+  Case ('readiness')
+    Call check_readiness()
   Case ('blas')
     Call retry_one(resource_blas)
   Case ('solver')
@@ -173,6 +175,26 @@ Contains
     EndIf
     Return
   End Subroutine require
+
+  Subroutine check_readiness()
+    Implicit None
+    Integer :: ierr
+    Character(512) :: message
+    Character(*), Parameter :: uninitialized = 'Initialize GPU resources before using them'
+
+    Call gpu_check_device(ierr,message)
+    Call require(ierr == 2 .and. message == uninitialized,'GPU use before initialize')
+    Call initialize(xnet_gpu_t())
+    Call gpu_check_device(ierr,message)
+    Call require(ierr == 0 .and. message == ' ','GPU use after initialize')
+    Call finish(0)
+    Call gpu_check_device(ierr,message)
+    Call require(ierr == 2 .and. message == uninitialized,'GPU use after finalize')
+#ifdef TEST_OPENACC
+    Call vendor_release_borrowed()
+#endif
+    Return
+  End Subroutine check_readiness
 
   Subroutine check_live(expected)
     Implicit None

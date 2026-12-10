@@ -172,10 +172,11 @@ jobs:
           test -x "$xnet_executable"
           ls -l "$xnet_executable" | tee -a xnet-gnu-logs/unit-components.log
 
-      - name: Run DEBUG EOS and screening components
+      - name: Run DEBUG EOS, screening, and NSE index components
         shell: bash
         run: |
-          make -C test/unit CMODE=DEBUG eos-test screening-test 2>&1 | tee xnet-gnu-logs/unit-components-debug.log
+          make -C test/unit CMODE=DEBUG eos-test screening-test nse-index-test \
+            2>&1 | tee xnet-gnu-logs/unit-components-debug.log
 
       - name: Record final job measurements
         if: ${{ always() }}
@@ -283,19 +284,20 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install GNU Fortran and MPI wrapper
+      - name: Install GNU Fortran and Open MPI
         shell: bash
         run: |
           mkdir -p xnet-gnu-logs
           sudo apt-get update 2>&1 | tee xnet-gnu-logs/apt-update.log
-          sudo apt-get install --no-install-recommends -y gfortran libopenmpi-dev \
+          sudo apt-get install --no-install-recommends -y gfortran libopenmpi-dev openmpi-bin \
             2>&1 | tee xnet-gnu-logs/apt-install.log
 
-      - name: Install pytest
+      - name: Install pytest and NumPy
         shell: bash
         run: |
-          python3 -m pip install --disable-pip-version-check --no-cache-dir pytest==9.1.1 \
+          python3 -m pip install --disable-pip-version-check --no-cache-dir pytest==9.1.1 numpy \
             2>&1 | tee xnet-gnu-logs/pip-install.log
+          python3 -c 'import numpy; print(numpy.__version__)' | tee -a xnet-gnu-logs/pip-install.log
 
       - name: Record environment and tool versions
         shell: bash
@@ -323,6 +325,7 @@ jobs:
             report_version git git --version
             report_version gfortran gfortran --version
             report_version mpifort mpifort --version
+            report_version mpiexec mpiexec --version
             report_version make make --version
             report_version python python3 --version
             report_version pip python3 -m pip --version
@@ -343,7 +346,7 @@ jobs:
       - name: Run serial regression
         shell: bash
         run: |
-          python3 -m pytest -q test/regression \
+          python3 -m pytest -v test/regression \
             --xnet-executable="$XNET_EXECUTABLE" \
             --xnse-executable="$XNSE_EXECUTABLE" \
             --basetemp="$RUNNER_TEMP/xnet-regression" \
@@ -374,6 +377,30 @@ jobs:
           make -C test/library XNET_CONFIG=../../build/ci-library-openmp/xnet-config.mk \
             BUILD_DIR=build-ci-openmp host-batch-openmp-test \
             2>&1 | tee xnet-gnu-logs/library-openmp.log
+
+      - name: Build DEBUG xnse and run NSE process checks
+        shell: bash
+        run: |
+          make BUILD_NAME=ci-gnu-debug CMODE=DEBUG -j2 xnse \
+            2>&1 | tee xnet-gnu-logs/xnse-debug-build.log
+          python3 -m pytest -v test/regression/test_xnse_process.py \
+            --xnse-executable="$GITHUB_WORKSPACE/build/ci-gnu-debug/bin/xnse" \
+            2>&1 | tee xnet-gnu-logs/xnse-debug-tests.log
+
+      - name: Build standalone MPI executable
+        shell: bash
+        run: |
+          make BUILD_NAME=ci-gnu-mpi MPI_MODE=ON -j2 xnet \
+            2>&1 | tee xnet-gnu-logs/mpi-build.log
+
+      - name: Compare two MPI ranks with serial
+        shell: bash
+        run: |
+          python3 test/qualification/parallel_zones.py --mpi-only \
+            --serial-executable="$XNET_EXECUTABLE" \
+            --mpi-executable="$GITHUB_WORKSPACE/build/ci-gnu-mpi/bin/xnet" \
+            --work-root="$RUNNER_TEMP/xnet-mpi-smoke" \
+            2>&1 | tee xnet-gnu-logs/mpi-smoke.log
 
       - name: Record final job measurements
         if: ${{ always() }}
@@ -511,5 +538,7 @@ jobs:
             xnet-gnu-logs
             ${{ runner.temp }}/xnet-regression-failures
             ${{ runner.temp }}/xnet-library-failures
+            ${{ runner.temp }}/xnet-mpi-smoke/*/xnet.*
+            ${{ runner.temp }}/xnet-mpi-smoke/*/net_diag*
           retention-days: 7
           if-no-files-found: error

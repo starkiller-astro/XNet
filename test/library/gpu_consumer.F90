@@ -142,6 +142,11 @@ Program gpu_consumer
   controls%nzbatchmx = lanes
   controls%isolv = isolv
   controls%iheat = iheat
+  Call get_environment_variable('XNET_TEST_ICOULOMB',argument)
+  If ( len_trim(argument) > 0 ) Then
+    Read(argument,*,iostat=ierr) controls%icoulomb
+    Call check(ierr == 0,'invalid XNET_TEST_ICOULOMB value')
+  EndIf
   controls%t9nse = 11.0_dp
   controls%idiag = -2
   controls%itsout = output_level
