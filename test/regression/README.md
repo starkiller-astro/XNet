@@ -172,6 +172,28 @@ L-infinity stay at `1e-9`). The
 `3.556e-7` by the rule below. Each reference records the runs in
 `field_updates`.
 
+Building the hosted executables for the fixed target `-march=x86-64-v3`
+(PR #268) did not remove the dependence: Intel Xeon 6975P-C and AMD EPYC 7763
+runners still produced different `bdf_sn160`, `heat_sn160`, `heat_alpha` and
+`nse_sn160` output. The likely cause is glibc's vectorized `log`, which starts
+from the CPU's approximate-reciprocal instruction. The hosted workflows
+therefore keep `-march=native`. On the Intel runner, the fixed-target build
+moved `bdf_sn160` zone 1 ni56 by `2.187e-5`. CI does not use that build; the
+observed runs of the `-march=native` build passed the previous `2e-5`
+selected-species and L-infinity limits. The `bdf_sn160` selected-species
+tolerance and L-infinity limit are `3.3e-5`, derived by the rule below from
+the zone 1 deviation. Zones 2-6 use the same value as a case-wide margin
+chosen by the maintainer, not from per-zone observations.
+
+The `bdf_sn160` L1 limit stays `5e-5`. Because the printed-sum limit (at most
+`7.3e-7`) also applies, and L1 >= 2 * L-infinity - |change in the printed sum|,
+every passing result has L-infinity at most about `2.54e-5`, whether or not the
+change conserves mass. The `3.3e-5` selected-species and L-infinity limits
+therefore never decide a result on their own; they add diagnostic lines when
+another check fails. Raising L1 later would make them decide again. The L1 of
+the Intel fixed-target run was not logged; by the same bound it was at least
+`4.30e-5`.
+
 Each reference records characterized final step counts for diagnosis:
 `tnsn_alpha` records 2841 for every zone, `heat_alpha` records 654, 600, 553,
 534, 532, and 540, `tnsn_torch47` records 2928, and `bdf_sn160` records 282,
@@ -321,6 +343,7 @@ compares directly with one, then adds the same cross-canonical envelope.
 | `bdf_sn160` z3 printed sum | `4.696526643e-7` | `5e-13` | `7.0447949645e-7` | `7.1e-7` |
 | `bdf_sn160` z3 normalization to one | canonical offset `3.01014263357e-5` plus `4.696526643e-7` | `5e-13` | `3.080590583215e-5` | `3.1e-5` |
 | `bdf_sn160` z2 printed sum (Intel Xeon 6975P-C runner, screening-corrected reference) | `3.556119479e-7` | `5e-13` | `5.334184218e-7` | `5.4e-7` |
+| `bdf_sn160` all-zone selected species and L-infinity (z1 `ni56`, Intel Xeon 6975P-C runner, `-march=x86-64-v3` build) | `2.187e-5` | `5e-9` | `3.2810e-5` | `3.3e-5` |
 
 The `tnsn_torch47` selected setting remains one zone-wide `all_selected`
 coefficient because that is the existing smallest supported category. All
