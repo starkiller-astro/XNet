@@ -47,6 +47,75 @@ def check_zero_electrons(xnet_exe: Path, data: Path, table: Path, work: Path) ->
     print("PASS standalone rejects zero-electron composition", flush=True)
 
 
+def check_convergence_controls(api_exe: Path, xnet_exe: Path, data: Path, table: Path, work: Path) -> None:
+    """Exercise the same convergence controls through both public entry points."""
+    bad_norm = "BDF iconvc must be between 0 and 3"
+    zero_floors = "BDF requires yacc or ymin to be positive"
+    cases = [
+        (1, 0, "0.0", "0.0", ""),
+        (1, -1, "0.0", "0.0", ""),
+        (1, 4, "0.0", "0.0", ""),
+        (3, -1, "1.0e-7", "1.0e-30", bad_norm),
+        (3, 4, "1.0e-7", "1.0e-30", bad_norm),
+    ]
+    for norm in range(4):
+        cases.extend([
+            (3, norm, "1.0e-7", "0.0", ""),
+            (3, norm, "0.0", "1.0e-7", ""),
+            (3, norm, "0.0", "0.0", zero_floors),
+        ])
+
+    failures = []
+    for solver, norm, yacc, ymin, diagnostic in cases:
+        case = work / f"convergence-{solver}-{norm}-{yacc}-{ymin}"
+        case.mkdir()
+        (case / data.name).symlink_to(data, target_is_directory=True)
+        (case / table.name).symlink_to(table)
+        (case / "thermo").write_text(
+            "Convergence controls check\n0.0\n1.0e-4\n0.0\n"
+            "0.0 1.75 1.0e7 0.5\n1.0e-4 1.75 1.0e7 0.5\n"
+        )
+        abundance = f"{data.name}/ab_co"
+        if solver == 1:
+            # Keep BE's relative correction defined with ymin=0 and zero floors.
+            abundance = "ab_all"
+            species = (data / "sunet").read_text().split()
+            (case / abundance).write_text(
+                "All species present\n" + "".join(f"{name} 1.0e-3\n" for name in species)
+            )
+        (case / "controls.nml").write_text(
+            f"&xnet_controls\n isolv={solver}, iconvc={norm}, yacc={yacc}, ymin={ymin},\n"
+            f" kitmx=10, idiag=0, data_dir='{data.name}',\n"
+            f" inab_files(1)='{abundance}', thermo_files(1)='thermo',\n/\n"
+        )
+        api_log = case / "api.log"
+        xnet_log = case / "xnet.log"
+        try:
+            output = run([str(api_exe), data.name, str(solver), "0", "convergence-controls"],
+                         case, api_log, stdin=f"{norm} {yacc} {ymin}\n")
+            expected = "CONVERGENCE_INIT 1 " + diagnostic if diagnostic else "CONVERGENCE_INIT 0"
+            records = [line.rstrip() for line in output.splitlines() if line.startswith("CONVERGENCE_INIT")]
+            if records != [expected]:
+                raise RuntimeError(f"expected {expected!r}, got {records!r}; see {api_log}")
+        except RuntimeError as error:
+            failures.append(str(error))
+
+        try:
+            output = run([str(xnet_exe)], case, xnet_log, expect_failure=bool(diagnostic))
+            if diagnostic:
+                lines = [line.strip() for line in output.splitlines()]
+                if f"XNet error: {diagnostic}" not in lines or list(case.glob("net_diag*")):
+                    raise RuntimeError(f"standalone did not reject controls before evolution; see {xnet_log}")
+            elif not any(line.startswith("End ") for line in (case / "net_diag01").read_text().splitlines()):
+                raise RuntimeError(f"standalone did not finish the valid trajectory; see {xnet_log}")
+        except (RuntimeError, OSError) as error:
+            failures.append(str(error))
+
+    if failures:
+        raise RuntimeError("Convergence controls failures:\n" + "\n".join(failures))
+    print(f"PASS {len(cases)} convergence control combinations through standalone and library", flush=True)
+
+
 def check_fatal_burns(failure_exe: Path, xnet_exe: Path, data: Path, table: Path, work: Path) -> None:
     """Use real controls/networks to reach integrator-reported and outer step-limit failure."""
     for solver, solver_name in ((1, "BE"), (3, "BDF")):
@@ -82,7 +151,8 @@ def check_fatal_burns(failure_exe: Path, xnet_exe: Path, data: Path, table: Path
                 controls += ["kstmx=1,"]
             else:
                 if solver == 1:
-                    controls += ["tolc=1.0e-30, kitmx=1, iconvc=1,"]
+                    # BE reaches the strict relative-convergence failure with a negative selector.
+                    controls += ["tolc=1.0e-30, kitmx=1, iconvc=-1,"]
                 else:
                     controls += ["tolc=1.0e-100, yacc=1.0e-100,"]
             (standalone / "controls.nml").write_text("\n".join([*controls, "/", ""]))
@@ -296,6 +366,7 @@ def main() -> None:
     check_zero_electrons(xnet_exe, networks["SN160"], table, work)
     check_zero_electrons(xnet_exe, networks["alpha"], table, work)
     check_fatal_burns(failure_exe, xnet_exe, networks["alpha"], table, work)
+    check_convergence_controls(api_exe, xnet_exe, networks["alpha"], table, work)
     print("Real serial CPU library consumer checks passed", flush=True)
 
 

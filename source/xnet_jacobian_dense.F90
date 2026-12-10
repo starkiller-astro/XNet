@@ -96,6 +96,10 @@ Contains
 
     !XDIR XENTER_DATA XASYNC(gpu_queue) &
     !XDIR XCOPYIN(dydotdy,jac,rhs,indx,info,diag0,mult1,pivot)
+#if defined(XNET_OMP_OL)
+    ! dev_ptr below needs these mappings; an asynchronous OpenMP enter data maps when its task runs.
+    !$omp taskwait depend(inout:gpu_queue)
+#endif
 
     Allocate (hjac(nzbatchmx))
     Allocate (hrhs(nzbatchmx))
@@ -136,7 +140,7 @@ Contains
     If ( allocated(dydotdy) ) Then
       !XDIR XEXIT_DATA XASYNC(gpu_queue) &
       !XDIR XDELETE(dydotdy,jac,rhs,indx,info,djac,drhs,dindx,diag0,mult1,pivot)
-      !XDIR XWAIT(gpu_queue)
+      !XDIR XWAIT_QUEUE(gpu_queue)
       Deallocate (diag0,mult1,pivot)
       Deallocate (dydotdy,jac,rhs,indx,info)
       Deallocate (hjac,hrhs,hindx)
@@ -264,6 +268,10 @@ Contains
 
     !XDIR XEXIT_DATA XASYNC(gpu_queue) &
     !XDIR XDELETE(mask,diag,mult)
+#if defined(XNET_OMP_OL)
+    ! Finish tasks that use routine-local mappings before returning.
+    !$omp taskwait depend(inout:gpu_queue)
+#endif
     
     Return
   End Subroutine jacobian_scale
@@ -439,6 +447,10 @@ Contains
 
     !XDIR XEXIT_DATA XASYNC(gpu_queue) &
     !XDIR XDELETE(mask)
+#if defined(XNET_OMP_OL)
+    ! Finish tasks that use routine-local mappings before returning.
+    !$omp taskwait depend(inout:gpu_queue)
+#endif
 
     stop_timer = xnet_wtime()
     timer_jacob = timer_jacob + stop_timer
@@ -568,6 +580,10 @@ Contains
     !XDIR XEXIT_DATA XASYNC(gpu_queue) &
     !XDIR XCOPYOUT(dy,dt9) &
     !XDIR XDELETE(mask,yrhs,t9rhs)
+#if defined(XNET_OMP_OL)
+    ! Finish tasks that use routine-local mappings before returning.
+    !$omp taskwait depend(inout:gpu_queue)
+#endif
 
     stop_timer = xnet_wtime()
     timer_solve = timer_solve + stop_timer
@@ -787,6 +803,10 @@ Contains
     !XDIR XEXIT_DATA XASYNC(gpu_queue) &
     !XDIR XCOPYOUT(dy,dt9) &
     !XDIR XDELETE(mask,yrhs,t9rhs)
+#if defined(XNET_OMP_OL)
+    ! Finish tasks that use routine-local mappings before returning.
+    !$omp taskwait depend(inout:gpu_queue)
+#endif
 
     stop_timer = xnet_wtime()
     timer_solve = timer_solve + stop_timer

@@ -258,7 +258,7 @@ $(MODEL_INPUT_BUILD_DIR)/xnet_util.o: $(XNET_DIR)/xnet_util.F90 \
 
 $(MODEL_INPUT_BUILD_DIR)/model_input_ascii.o: $(XNET_DIR)/model_input_ascii.F90 \
     $(MODEL_INPUT_BUILD_DIR)/model_input_component_stubs.o $(MODEL_INPUT_BUILD_DIR)/xnet_util.o | $(MODEL_INPUT_BUILD_DIR)
-	$(FC) $(FFLAGS) $(F90FLAGS) $(MODEL_INPUT_MODULE_FLAGS) -c $< -o $@
+	$(FC) $(FFLAGS) $(XNET_CONTROLS_FFLAGS) $(F90FLAGS) $(MODEL_INPUT_MODULE_FLAGS) -c $< -o $@
 
 $(MODEL_INPUT_BUILD_DIR)/test_model_input_contracts.o: test_model_input_contracts.F90 \
     $(MODEL_INPUT_BUILD_DIR)/testdrive.o $(MODEL_INPUT_BUILD_DIR)/model_input_ascii.o | $(MODEL_INPUT_BUILD_DIR)

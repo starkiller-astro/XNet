@@ -9,6 +9,13 @@ import struct
 import pytest
 
 from xnet_regression import parse_diagnostic, prepare_work_directory, run_xnet, tnsn_alpha_case
+from test_xnse_process import (
+    ABUNDANCE_ROW,
+    CASE_DIRECTORY,
+    _mass_and_charge,
+    _prepare_work_directory,
+    _run_xnse,
+)
 
 np = pytest.importorskip("numpy", reason="bundled history readers require NumPy")
 ROOT = Path(__file__).resolve().parents[2]
@@ -23,6 +30,54 @@ def load_reader(name):
 
 read_ts_file = load_reader("read_ts_file")
 read_ev_file = load_reader("read_ev_file")
+
+
+def test_xnse_binary_history(tmp_path, xnse_executable):
+    work = _prepare_work_directory(tmp_path)
+    control = work / "controls.nml"
+    control.write_text(control.read_text().replace("itsout = 0,", "itsout = 1,"))
+    input_text = (CASE_DIRECTORY / "input").read_text()
+    result = _run_xnse(xnse_executable, work, input_text)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+    binary = work / "ts_xnse_sn160_1"
+    zz, aa, xmf, time, temp, rho, dt, edot, endpoints, flux = read_ts_file(binary)
+    species = (work / "Data_SN160" / "sunet").read_text().split()
+    assert len(species) == 160
+    np.testing.assert_array_equal(list(zip(aa, zz)), [_mass_and_charge(name) for name in species])
+    assert xmf.shape == (3, 160)
+    expected_rho, expected_temp, expected_ye = np.array(
+        [[float(value) for value in line.split()[:3]] for line in input_text.splitlines()]
+    ).T
+    np.testing.assert_array_equal(rho, expected_rho)
+    np.testing.assert_array_equal(temp, expected_temp)
+    np.testing.assert_array_equal(time, np.zeros(3))
+    np.testing.assert_array_equal(dt, np.ones(3))
+    assert np.isfinite(edot).all()
+    np.testing.assert_array_equal(endpoints, [[0, 0]])
+    np.testing.assert_array_equal(flux, np.zeros((3, 1)))
+
+    diagnostic = (work / "nse_diag01").read_text()
+    abundances = ABUNDANCE_ROW.findall(diagnostic)
+    assert [name for name, _ in abundances] == species * 3
+    expected_xmf = np.array([float(value) for _, value in abundances]).reshape(xmf.shape)
+    np.testing.assert_allclose(xmf, expected_xmf, rtol=5e-8, atol=0)
+    np.testing.assert_allclose(xmf.sum(axis=1), 1, rtol=0, atol=1e-6)
+    np.testing.assert_allclose(xmf @ (zz / aa), expected_ye, rtol=0, atol=1e-6)
+
+    # The reader also accepts older steps and omits sqnu from its return value.
+    with binary.open("rb") as history:
+        for _ in range(6):
+            size, = struct.unpack("=I", history.read(4))
+            history.seek(size + 4, 1)
+        for step in (1, 2, 3):
+            size, = struct.unpack("=I", history.read(4))
+            assert size == 4 + 8 * (6 + len(aa) + len(endpoints))
+            raw_step, sqnu = struct.unpack_from("=i24xd", history.read(size))
+            assert raw_step == step
+            assert sqnu == 0.0
+            history.seek(4, 1)
+        assert history.read(1) == b""
 
 
 @pytest.mark.parametrize("nuclei", [(), ("ni56", "he4"), tnsn_alpha_case(ROOT).expected_species])

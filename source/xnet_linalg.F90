@@ -35,7 +35,7 @@ Module xnet_linalg
     cublasDtrsm_v2, &
     cublasDgeam, &
     cublasDdgmm, &
-    CUBLAS_OP_N, CUBLAS_OP_T, &
+    CUBLAS_STATUS_SUCCESS, CUBLAS_OP_N, CUBLAS_OP_T, &
     CUBLAS_SIDE_LEFT, &
     CUBLAS_FILL_MODE_UPPER, &
     CUBLAS_DIAG_NON_UNIT
@@ -244,12 +244,15 @@ Contains
     hb = C_LOC( pb )
     hc = C_LOC( pc )
 
+#if defined(XNET_OMP_OL)
+    !$omp taskwait depend(inout:gpu_queue)
+#endif
+
     data_on_device = device_is_present( ha, mydevice, sizeof_a ) &
                .AND. device_is_present( hb, mydevice, sizeof_b ) &
                .AND. device_is_present( hc, mydevice, sizeof_c )
 
     If ( data_on_device ) Then
-
       itransa = itrans_from_char( transa )
       itransb = itrans_from_char( transb )
 
@@ -429,12 +432,15 @@ Contains
     hb = C_LOC( pb )
     hc = C_LOC( pc )
 
+#if defined(XNET_OMP_OL)
+    !$omp taskwait depend(inout:gpu_queue)
+#endif
+
     data_on_device = device_is_present( ha, mydevice, sizeof_a ) &
                .AND. device_is_present( hb, mydevice, sizeof_b ) &
                .AND. device_is_present( hc, mydevice, sizeof_c )
 
     If ( data_on_device ) Then
-
       itransa = itrans_from_char( transa )
       itransb = itrans_from_char( transb )
 
@@ -534,12 +540,15 @@ Contains
     hb = C_LOC( pb )
     hc = C_LOC( pc )
 
+#if defined(XNET_OMP_OL)
+    !$omp taskwait depend(inout:gpu_queue)
+#endif
+
     data_on_device = device_is_present( ha, mydevice, sizeof_a ) &
                .AND. device_is_present( hb, mydevice, sizeof_b ) &
                .AND. device_is_present( hc, mydevice, sizeof_c )
 
     If ( data_on_device ) Then
-
       itransa = itrans_from_char( transa )
       itransb = itrans_from_char( transb )
 
@@ -722,12 +731,15 @@ Contains
     hy = C_LOC( py )
     hxy = C_LOC( pxy )
 
+#if defined(XNET_OMP_OL)
+    !$omp taskwait depend(inout:gpu_queue)
+#endif
+
     data_on_device = device_is_present( hx,  mydevice, sizeof_x  ) &
                .AND. device_is_present( hy,  mydevice, sizeof_y  ) &
                .AND. device_is_present( hxy, mydevice, sizeof_xy )
 
     If ( data_on_device ) Then
-
       dx = dev_ptr( px(1) )
       dy = dev_ptr( py(1) )
       dxy = dev_ptr( pxy(1) )
@@ -1097,6 +1109,10 @@ Contains
     hwork = C_LOC( pwork )
     hinfo = C_LOC( pinfo )
 
+#if defined(XNET_OMP_OL)
+    !$omp taskwait depend(inout:gpu_queue)
+#endif
+
     data_on_device = device_is_present( ha,    mydevice, sizeof_a    ) &
                .AND. device_is_present( hb,    mydevice, sizeof_b    ) &
                .AND. device_is_present( htau,  mydevice, sizeof_tau  ) &
@@ -1104,7 +1120,6 @@ Contains
                .AND. device_is_present( hinfo, mydevice, sizeof_info )
 
     If ( data_on_device ) Then
-
       itrans = itrans_from_char( trans )
 
       da = dev_ptr( pa(1,1) )
@@ -1337,13 +1352,16 @@ Contains
     hipiv = C_LOC( pipiv )
     hinfo = C_LOC( pinfo )
 
+#if defined(XNET_OMP_OL)
+    !$omp taskwait depend(inout:gpu_queue)
+#endif
+
     data_on_device = device_is_present( ha,    mydevice, sizeof_a    ) &
                .AND. device_is_present( hwork, mydevice, sizeof_work ) &
                .AND. device_is_present( hipiv, mydevice, sizeof_ipiv ) &
                .AND. device_is_present( hinfo, mydevice, sizeof_info )
 
     If ( data_on_device ) Then
-
       Call LUDecomp_GPU( m, n, a, lda, work, lwork, ipiv, info )
 #if defined(XNET_OMP_OL)
       Call stream_sync( stream )
@@ -1463,13 +1481,16 @@ Contains
     hipiv = C_LOC( pipiv )
     hinfo = C_LOC( pinfo )
 
+#if defined(XNET_OMP_OL)
+    !$omp taskwait depend(inout:gpu_queue)
+#endif
+
     data_on_device = device_is_present( ha,    mydevice, sizeof_a    ) &
                .AND. device_is_present( hb,    mydevice, sizeof_b    ) &
                .AND. device_is_present( hipiv, mydevice, sizeof_ipiv ) &
                .AND. device_is_present( hinfo, mydevice, sizeof_info )
 
     If ( data_on_device ) Then
-
       Call LUBksub_GPU( trans, n, nrhs, a, lda, ipiv, b, ldb, info )
 #if defined(XNET_OMP_OL)
       Call stream_sync( stream )
@@ -1596,13 +1617,16 @@ Contains
     hipiv = C_LOC( pipiv )
     hinfo = C_LOC( pinfo )
 
+#if defined(XNET_OMP_OL)
+    !$omp taskwait depend(inout:gpu_queue)
+#endif
+
     data_on_device = device_is_present( ha,    mydevice, sizeof_a    ) &
                .AND. device_is_present( hb,    mydevice, sizeof_b    ) &
                .AND. device_is_present( hipiv, mydevice, sizeof_ipiv ) &
                .AND. device_is_present( hinfo, mydevice, sizeof_info )
 
     If ( data_on_device ) Then
-
       Call LinearSolve_GPU( trans, n, nrhs, a, lda, ipiv, b, ldb, info, work, lwork )
 #if defined(XNET_OMP_OL)
       Call stream_sync( stream )
@@ -1700,13 +1724,16 @@ Contains
     hipiv = C_LOC( pipiv )
     hinfo = C_LOC( pinfo )
 
+#if defined(XNET_OMP_OL)
+    !$omp taskwait depend(inout:gpu_queue)
+#endif
+
     data_on_device = device_is_present( ha,    mydevice, sizeof_a    ) &
                .AND. device_is_present( hb,    mydevice, sizeof_b    ) &
                .AND. device_is_present( hipiv, mydevice, sizeof_ipiv ) &
                .AND. device_is_present( hinfo, mydevice, sizeof_info )
 
     If ( data_on_device ) Then
-
 #if defined(XNET_LA_CUBLAS) || defined(XNET_LA_MAGMA)
       Do i = 1, batchcount
         osa = (i-1) * n + 1
@@ -1824,7 +1851,8 @@ Contains
     Type(C_PTR)                     :: da_array, dipiv_array, dinfo
 #endif
 #if defined(XNET_LA_CUBLAS)
-    Integer                         :: ierr
+    Integer(C_INT)                  :: ierr
+    Character(64)                   :: message
     Type(C_PTR)                     :: dipiv0
 #elif defined(XNET_LA_ROCM)
     Integer(C_INT64_T)              :: stridea, strideipiv
@@ -1839,6 +1867,11 @@ Contains
       lpiv = .true.
     EndIf
 
+#if defined(XNET_OMP_OL)
+    ! Finish OpenMP target tasks before the vendor library reads their results.
+    !$omp taskwait depend(inout:gpu_queue)
+#endif
+
 #if defined(XNET_LA_CUBLAS)
     pinfo => info(1:batchcount)
     da_array = dev_ptr( da(1) )
@@ -1852,6 +1885,10 @@ Contains
       ierr = cublasDgetrfBatched &
              ( cublas_handle, n, da_array, lda, dipiv0, dinfo, batchcount )
     EndIf
+    If ( ierr /= CUBLAS_STATUS_SUCCESS ) Then
+      Write(message,'(a,i0)') 'cublasDgetrfBatched failed with status ',ierr
+      Call xnet_terminate(trim(message),ierr)
+    EndIf
 #elif defined(XNET_LA_ROCM)
     If ( .not. lpiv ) Call xnet_terminate &
       & ('No-pivot batched LU factorization is not implemented for the ROCm/hipBLAS backend in XNet')
@@ -1860,6 +1897,8 @@ Contains
     da_base = dev_ptr( a(1,1) )
     dipiv_base = dev_ptr( ipiv(1) )
     dinfo = dev_ptr( info(1) )
+    If ( .not. C_Associated(dinfo) ) Call xnet_terminate &
+      & ('LUDecompBatched_GPU requires info mapped on the selected device')
     Call hipblasCheck( hipblasDgetrfStridedBatched &
       & ( hipblas_handle, n, da_base, lda, stridea, dipiv_base, strideipiv, &
       &   dinfo, batchcount ) )
@@ -1926,7 +1965,8 @@ Contains
 
 #if defined(XNET_LA_CUBLAS)
     Integer(C_INT)                  :: itrans
-    Integer                         :: ierr
+    Integer(C_INT)                  :: ierr
+    Character(64)                   :: message
     Type(C_PTR)                     :: da_array, db_array, dipiv0, hinfo
 #elif defined(XNET_LA_ROCM)
     Integer(C_INT)                  :: itrans
@@ -1945,6 +1985,11 @@ Contains
       lpiv = .true.
     EndIf
 
+#if defined(XNET_OMP_OL)
+    ! Finish OpenMP target tasks before the vendor library reads their results.
+    !$omp taskwait depend(inout:gpu_queue)
+#endif
+
 #if defined(XNET_LA_CUBLAS)
     hinfo = C_LOC( info(1) )
     da_array = dev_ptr( da(1) )
@@ -1957,6 +2002,10 @@ Contains
       dipiv0 = C_NULL_PTR
       ierr = cublasDgetrsBatched &
              ( cublas_handle, itrans, n, nrhs, da_array, lda, dipiv0, db_array, ldb, hinfo, batchcount )
+    EndIf
+    If ( ierr /= CUBLAS_STATUS_SUCCESS ) Then
+      Write(message,'(a,i0)') 'cublasDgetrsBatched failed with status ',ierr
+      Call xnet_terminate(trim(message),ierr)
     EndIf
 #elif defined(XNET_LA_ROCM)
     If ( .not. lpiv ) Call xnet_terminate &

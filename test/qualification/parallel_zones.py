@@ -593,7 +593,9 @@ def run_configuration(
 def run_qualification(arguments: argparse.Namespace) -> Path:
     serial = _resolve_executable(arguments.serial_executable, "serial executable")
     mpi = _resolve_executable(arguments.mpi_executable, "MPI executable")
-    openmp = _resolve_executable(arguments.openmp_executable, "OpenMP executable")
+    openmp = None
+    if arguments.openmp_executable is not None:
+        openmp = _resolve_executable(arguments.openmp_executable, "OpenMP executable")
     mpi_launcher = _resolve_executable(arguments.mpi_launcher, "MPI launcher")
 
     work_root = arguments.work_root.expanduser().resolve()
@@ -621,6 +623,9 @@ def run_qualification(arguments: argparse.Namespace) -> Path:
         expected_mpi_ranks=2,
     )
     compare_configuration_results(mpi_result, serial_result, "MPI")
+
+    if openmp is None:
+        return work_root
 
     missing_abundance_directory = prepare_work_directory(
         work_root / "mpi-nonroot-missing-abundance"
@@ -685,7 +690,11 @@ def parse_arguments(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--serial-executable", type=Path, required=True)
     parser.add_argument("--mpi-executable", type=Path, required=True)
-    parser.add_argument("--openmp-executable", type=Path, required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--openmp-executable", type=Path)
+    mode.add_argument(
+        "--mpi-only", action="store_true", help="run only the serial and two-rank MPI comparison"
+    )
     parser.add_argument(
         "--mpi-launcher", type=Path, default=Path(shutil.which("mpiexec") or "mpiexec")
     )
@@ -701,12 +710,19 @@ def parse_arguments(argv: Sequence[str] | None = None) -> argparse.Namespace:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    arguments = parse_arguments(argv)
     try:
-        summary = run_qualification(parse_arguments(argv))
+        result_path = run_qualification(arguments)
     except (QualificationFailure, OSError) as error:
         print(f"parallel-zone qualification failed: {error}", file=sys.stderr)
         return 1
-    print(f"parallel-zone qualification passed; summary: {summary}")
+    if arguments.mpi_only:
+        print(
+            f"Two MPI ranks matched serial output inventory and printed endpoints in all "
+            f"{len(EXPECTED_ZONES)} zones; outputs: {result_path}"
+        )
+    else:
+        print(f"parallel-zone qualification passed; summary: {result_path}")
     return 0
 
 

@@ -14,11 +14,13 @@ its EOS tables and energy policy, MPI, and accelerator placement.
 | Query equilibrium | `xnet_nse_composition` | supplies density, temperature and Ye; entry `i` of the result is species `network%names(i)`. |
 | Release XNet | `xnet_finalize` | waits for outstanding calls first; calls again if GPU cleanup reports failure. |
 
-The library uses `MPI_MODE=OFF`, the dense solver on GPUs, and the dense,
-MA48 or oneMKL PARDISO solver on CPUs; the application may use MPI and
-OpenMP itself. CPU builds allow serial calls or one fixed application
-OpenMP team. GPU builds take serialized host calls with CUDA/cuBLAS or
-HIP/ROCm. One initialized network per process is supported.
+The library uses the dense, MA48 or oneMKL PARDISO solver on CPUs, and the
+dense solver on GPUs; the application may use MPI and OpenMP itself. CPU
+builds allow serial calls or one fixed application OpenMP team. GPU builds
+take serialized host calls with CUDA/cuBLAS or HIP/ROCm. With `MPI_MODE=ON`,
+CPU or GPU, rank 0 reads the network and broadcasts it
+([MPI builds](#mpi-builds)). One initialized network per process is
+supported.
 
 **Check every returned status.** `xnet_integrator_failure` and
 `xnet_step_limit` mean the batch failed after XNet's own retries: no result
@@ -28,6 +30,7 @@ still stop the process inside XNet; see [status and shutdown](#status-and-shutdo
 **Contents:** [CPU quickstart](#cpu-quickstart) ·
 [Execution models](#choosing-an-execution-model) ·
 [CPU OpenMP](#cpu-openmp-batches) · [CPU sparse solvers](#cpu-sparse-solvers) ·
+[MPI builds](#mpi-builds) ·
 [Mapped GPU batch](#mapped-gpu-batch) ·
 [Inputs and results](#batch-inputs-and-returned-values) ·
 [Status and shutdown](#status-and-shutdown) · [Controls](#controls-in-the-library) ·
@@ -189,9 +192,11 @@ The example shows the three rules every caller follows:
 Later runs can use `iprocess=0` to load the prepared network. Initialization
 checks that `sunet`, `netwinv`, `nets3`, `nets4` and `match_data` are readable
 (and, with `iprocess>0`, first `sunet`, `netwinv` and `netsu`); other files a
-network uses are read later by the usual readers. XNet does not
-coordinate preprocessing across MPI ranks: preprocess once before other ranks
-initialize, or give each rank its own directory.
+network uses are read later by the usual readers. With `MPI_MODE=OFF`, every
+rank reads every file and XNet does not coordinate preprocessing across
+ranks: preprocess once before other ranks initialize, or give each rank its
+own directory. With `MPI_MODE=ON`, rank 0 does both; see
+[MPI builds](#mpi-builds).
 
 ### Compiling and linking an application
 
@@ -225,6 +230,7 @@ underlying EOS objects and dependencies.
 | --- | --- |
 | [CPU, `OPENMP_MODE=OFF`](#cpu-quickstart) | Serialize all XNet calls. The application may use OpenMP elsewhere. |
 | [CPU, `OPENMP_MODE=ON`](#cpu-openmp-batches) | Each thread of one fixed application team calls XNet for its own batch. Configure the team before initialization. |
+| [`MPI_MODE=ON`](#mpi-builds) | Every rank initializes and finalizes together; burns and NSE queries stay rank-local. Combines with either CPU OpenMP mode and with GPU builds. |
 | [GPU, `OPENMP_MODE=OFF`](#mapped-gpu-batch) | Serialize host calls on the selected device. Pass host arrays, or arrays the application has already mapped to the device. |
 
 Initialize and finalize with no calls in flight. In every model the
@@ -403,6 +409,68 @@ oneMKL PARDISO factors held by replaced threads are not released. oneMKL
 PARDISO with more than one XNet OpenMP thread is not qualified
 ([#193](https://github.com/jaharris87/XNet/issues/193)); use one thread or
 `OPENMP_MODE=OFF` with `PARDISO_MKL`.
+
+## MPI builds
+
+With `MPI_MODE=ON`, rank 0 checks, optionally preprocesses, and reads the
+network files and the Starkiller EOS table, then broadcasts them; the other
+ranks open no network files. CPU and GPU builds use the same initialization
+sequence; a GPU build copies the broadcast data to each rank's own device
+after the broadcasts. Build with the MPI compiler wrapper selected by
+`FC_MPI` and `LDR_MPI` (for GNU, `mpifort`; the Cray `ftn` wrapper on HPE Cray
+systems); `xnet-config.mk` then exports that wrapper as `XNET_FC` and
+`XNET_LDR`. For a GPU build, change `MPI_MODE=OFF` to `MPI_MODE=ON` in the
+[GPU build command](#gpu-builds-and-resources). A CPU build is:
+
+```sh
+make BUILD_NAME=library-mpi MPI_MODE=ON OPENMP_MODE=OFF GPU_MODE=OFF \
+  MATRIX_SOLVER=dense EOS=STARKILLER -j libxnet
+```
+
+The application owns MPI:
+
+- Initialize MPI before `xnet_initialize` and finalize it after
+  `xnet_finalize`. XNet never calls `MPI_Finalize`.
+- `xnet_initialize` and `xnet_finalize` are collective over
+  `MPI_COMM_WORLD`: every rank calls them together, outside OpenMP parallel
+  regions, with the same controls. `iprocess` may differ; the value on rank 0
+  decides whether to preprocess. Calling them on a subset of ranks is not
+  supported and is not detected; it usually hangs.
+- XNet duplicates `MPI_COMM_WORLD` during initialization and frees the copy
+  in `xnet_finalize` or when initialization fails, so application
+  communicators and messages are unaffected. XNet calls MPI only from the
+  initializing thread, so `MPI_THREAD_FUNNELED` is sufficient with OpenMP.
+- A missing or unreadable network file on rank 0 returns the same
+  `xnet_invalid` status and message on every rank. The other initialization
+  failures depend only on the controls and on local lifecycle and OpenMP
+  state, so ranks that call together with the same controls return the same
+  status.
+- In a GPU build each rank selects its own device, as in a serial GPU build
+  ([device and stream selection](#device-and-stream-selection)); several
+  ranks may share one device. GPU setup can fail on one rank only, for
+  example for an invalid `gpu_context`. Initialization then fails on every
+  rank with the same status. A failing rank keeps its own message; the other
+  ranks report `XNet call failed on MPI rank N` for the lowest failing rank
+  and release their GPU resources. A device mismatch found by `xnet_finalize` is reported
+  on every rank in the same way, and no rank releases the network.
+- GPU cleanup in `xnet_finalize` is rank-local. If it fails on one rank, that
+  rank retries `xnet_finalize` alone, as in a serial build
+  ([status and shutdown](#status-and-shutdown)). Initialize again only after
+  `xnet_finalize` has succeeded on every rank.
+- `xnet_burn_batch` and `xnet_nse_composition` make no MPI calls and need no
+  coordination between ranks.
+- An error that stops the process inside XNet (see
+  [status and shutdown](#status-and-shutdown)) calls `MPI_Abort` on XNet's
+  communicator, which ends every rank. The message is printed only when the
+  error occurs on rank 0.
+- With `idiag=-1`, only rank 0 writes the end-of-burn counter and timer
+  summary, as in standalone MPI runs.
+
+Consumers that order preprocessing themselves, for example by calling
+`xnet_initialize` with `iprocess=1` on rank 0 between `MPI_BARRIER` calls,
+must call it on every rank at once instead; the barrier sequence would
+deadlock. The MPI tests are described in the
+[library test guide](../test/library/README.md#mpi-library-builds).
 
 ## Mapped GPU batch
 
@@ -654,6 +722,7 @@ These fields behave differently from standalone runs:
 | `t9nse` | Unused: burns never replace the supplied composition by NSE. Call `xnet_nse_composition` instead. |
 | `ineutrino` | Must be 0; otherwise `xnet_initialize` returns `xnet_unsupported`. Weak-reaction `neutrino_loss` is still returned. |
 | `iheat` | `>0` evolves temperature; otherwise the caller's temperature is returned unchanged. |
+| `icoulomb` | Defaults to `1`. Positive values include EOS Coulomb corrections and non-positive values omit them. This affects `cv` used for self-heating. Electron degeneracy, its temperature derivative, and the screening control `iscrn` are independent of this flag. `EOS=HELMHOLTZ` rejects non-positive values at initialization. |
 | `idiag` | Diagnostics go to standard output; there is no `net_diag` file. |
 | `itsout`, `bin_file_base`, `ev_file_base` | Write [per-call histories](#per-call-histories). |
 | `output_nuclei` | Mapped at initialization even when `itsout=0`. A name missing from the network rejects initialization with `xnet_invalid` before evolution setup. |
@@ -695,11 +764,12 @@ caller's host mirrors are not updated.
 
 ## GPU builds and resources
 
-GPU library builds require `MATRIX_SOLVER=dense`, `MPI_MODE=OFF`,
+GPU library builds require `MATRIX_SOLVER=dense`,
 `OPENMP_MODE=OFF`, and either CUDA with `GPU_LAPACK_VER=CUBLAS` or HIP with
 `GPU_LAPACK_VER=ROCM`, with exactly one of `OPENACC_MODE` and `OPENMP_OL_MODE`
-on. Make rejects other library selections, including MAGMA. The CPU OpenMP
-stack setting above does not apply to GPU builds.
+on. `MPI_MODE` may be `ON` or `OFF` ([MPI builds](#mpi-builds)). Make
+rejects other library selections, including MAGMA. The CPU OpenMP stack
+setting above does not apply to GPU builds.
 
 On Perlmutter with the NVIDIA programming environment, an OpenACC build is:
 
@@ -863,6 +933,17 @@ own species map but must not keep references to XNet arrays or use XNet's
 mutable work arrays. The arguments are plain arrays and scalars; the
 implementation may use the application's own EOS types internally.
 
+To honor the EOS Coulomb setting, add `Use xnet_controls, Only: icoulomb` in
+the provider's initialize routine. XNet has already applied the control at
+that point. Apply positive values to include all of the provider's EOS
+Coulomb terms and non-positive values to omit them. Preserve the returned
+electron degeneracy and its temperature derivative in both modes. For GPU
+evaluations, the provider makes the setting available on the device. The
+bundled Starkiller provider shows this initialization and device setup.
+Existing providers keep their prior behavior until they adopt the setting.
+A replacement Starkiller EOS at `STARKILLER_HELMHOLTZ_PATH` must accept the
+optional logical `include_coulomb` argument to `actual_eos_init`.
+
 Evaluation receives temperature in K, density in g/cm^3, Ye, the number
 averages Abar and Zbar (including the auxiliary reservoir), the raw
 `Y = X/A` of the network species, and the reservoir `xext`, `aext`, `zext`. A
@@ -871,8 +952,9 @@ provider that needs individual species must use `y` (reconstructing
 erg/g/K, `eta = mu_kinetic/(k_B*T)` without the electron rest mass, and
 `detadt = d(eta)/dT` in K^-1 at fixed density and composition, following the
 [Helmholtz chemical-potential convention](https://cococubed.com/code_pages/chemical_potential.shtml).
-XNet converts these to its internal units. It calls the provider only when
-screening or self-heating needs thermodynamics.
+XNet converts these to its internal units. It calls the provider when
+screening or self-heating is enabled, or when `abs(iweak0) == 2` selects
+log(ft) weak rates that can use the electron chemical potential.
 
 The application loads its EOS tables before the first burn or NSE query, and
 before `xnet_initialize` if its initialize routine reads them. The provider's
@@ -935,6 +1017,14 @@ current module files and archive:
 - Remove dependence on `XNET_EMBEDDING_CPU`. Make selects the API source and
   rejects unsupported library configurations; `XNET_CPPFLAGS` supplies the
   current definitions if the application includes `xnet_macros.fh`.
+- In OpenMP-offload builds, `XASYNC(q)` and `XWAIT(q)` in `xnet_macros.fh` now
+  expand to `nowait depend(inout:q)` and `depend(inout:q)`, so `q` must be a
+  variable, and a standalone wait must use `XWAIT_QUEUE(q)` (`taskwait depend(inout:q)`).
+  Applications that include the header get deferred target tasks where they
+  previously got synchronous regions. The public `xnet_*` calls return with
+  XNet's own target tasks complete. Their waits join work on the XNet queue.
+  Complete any application OpenMP target tasks that write XNet's inputs before
+  calling the public API.
 - Calls may omit the newer optional arguments; pass `gpu_context`,
   `aux_x/aux_a/aux_z`, `max_steps_taken` and `data_on_device` by keyword.
 - History filenames end in `_callN_zoneZ` instead of `_callN_laneL`; the
@@ -954,6 +1044,9 @@ owns:
   than only Abar/Zbar. A mapping without an auxiliary species must reject or
   handle a nonzero reservoir. It can use `max_steps_taken` for accepted-step
   work estimates.
+- Both: with an `MPI_MODE=ON` library, calling `xnet_initialize` and
+  `xnet_finalize` on every rank together, which replaces the rank-0
+  preprocessing barriers in CHIMERA's `network_initialize`.
 - Both: MPI shutdown, per-rank output names, accelerator placement, device
   table preparation, stream and task ordering, and validation of the
   physical and energy policy. The library tests do not establish a complete

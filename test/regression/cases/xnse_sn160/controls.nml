@@ -53,6 +53,4 @@
 
   ! Standalone Input Controls
   data_dir = 'Data_SN160',
-  inab_files(1) = 'Data_SN160/ab_ye49',
-  thermo_files(1) = 'unused',
 /

@@ -15,18 +15,17 @@ SETUP_CORE_SRC := $(addprefix $(SOURCE_DIR)/,xnet_conditions.F90 xnet_controls.F
 
 # The CPU API supports the dense, MA48 and oneMKL PARDISO solvers and
 # application-side OpenMP batch loops. GPU builds use the dense solver, and
-# GPU calls remain serialized with host OpenMP disabled in the library.
+# GPU calls remain serialized with host OpenMP disabled in the library. Either
+# may use MPI_MODE=ON, where rank 0 reads the network and broadcasts it.
 # Standalone builds do not compile the API or its unsupported configurations.
 LIBXNET_API_SRC :=
-ifeq ($(MPI_MODE),OFF)
-  ifeq ($(GPU_MODE),OFF)
-    ifneq ($(filter $(MATRIX_SOLVER),dense MA48 PARDISO_MKL),)
-      LIBXNET_API_SRC := $(SOURCE_DIR)/xnet_api.F90
-    endif
-  else ifeq ($(MATRIX_SOLVER):$(OPENMP_MODE),dense:OFF)
-    ifneq ($(filter CUDA:CUBLAS HIP:ROCM,$(GPU_BACKEND):$(GPU_LAPACK_VER)),)
-      LIBXNET_API_SRC := $(SOURCE_DIR)/xnet_api.F90
-    endif
+ifeq ($(GPU_MODE),OFF)
+  ifneq ($(filter $(MATRIX_SOLVER),dense MA48 PARDISO_MKL),)
+    LIBXNET_API_SRC := $(SOURCE_DIR)/xnet_api.F90
+  endif
+else ifeq ($(MATRIX_SOLVER):$(OPENMP_MODE),dense:OFF)
+  ifneq ($(filter CUDA:CUBLAS HIP:ROCM,$(GPU_BACKEND):$(GPU_LAPACK_VER)),)
+    LIBXNET_API_SRC := $(SOURCE_DIR)/xnet_api.F90
   endif
 endif
 
@@ -78,6 +77,9 @@ CPP_INCLUDE_FLAGS := -I$(SOURCE_DIR) $(sort $(addprefix -I,$(dir $(SOURCE_FREE_S
   $(EOS_FREE_SRC) $(SOLVER_FREE_SRC) $(GPU_FREE_SRC)))) \
   $(filter -I%,$(FFLAGS) $(F90FLAGS) $(LAPACK_INC) $(SOLVER_INC)) $(MPI_INCLUDE_FLAGS)$(if $(EOS_MODULE_FLAGS), $(EOS_MODULE_FLAGS))
 CPP_DEFINITION_FLAGS := $(filter -D% -U%,$(FFLAGS) $(F90FLAGS)) $(GPU_DEFINES)
+ifeq ($(EOS),HELMHOLTZ)
+  CPP_DEFINITION_FLAGS += -DXNET_EOS_HELMHOLTZ
+endif
 CPP_EFFECTIVE_FLAGS := -P -C -nostdinc $(CPP_INCLUDE_FLAGS) $(CPP_DEFINITION_FLAGS)
 ifneq ($(filter CCE CRAY,$(PE_ENV)),)
   ifeq ($(OPENMP_OL_MODE),ON)

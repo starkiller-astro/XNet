@@ -125,6 +125,7 @@ def test_namelist_uses_compiled_defaults(
     assert "isolv = 1" in resolved
     assert "kstmx = 9999" in resolved
     assert "nzbatchmx = 1" in resolved
+    assert "icoulomb = 1" in resolved
     assert not (work_directory / "controls.resolved.nml").exists()
 
 

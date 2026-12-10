@@ -55,6 +55,36 @@ The [regression README](../test/regression/README.md) lists the other
 maintained cases. Their `controls.nml` files and the
 [historical recipes](development/legacy-recipes.md) show inputs for further networks.
 
+The standalone ASCII reader uses at most the first 50,000 history rows after
+the four-line header. It does not read or report additional rows.
+
+### Incident neutrinos in ASCII trajectories
+
+When `ineutrino` is nonzero, each history row may include four incident number
+fluxes (cm⁻² s⁻¹) followed by four spectral temperatures (MeV), after the
+time, T9, density, and Ye fields. Both groups use the order electron
+neutrinos, electron antineutrinos, heavy-lepton neutrinos, and heavy-lepton
+antineutrinos. The two heavy-lepton fluxes are the sums over the muon and tau
+flavors for neutrinos and antineutrinos, respectively. Each neutral-current
+rate includes the matching electron and heavy-lepton contributions.
+
+Omitted trailing fluxes default to zero. Fluxes must be finite and
+nonnegative. A positive flux requires a finite, positive spectral temperature.
+For a zero-flux channel, a nonpositive or nonfinite temperature is treated as
+unavailable. The temperature field accepts `NaN`, `Inf`, and `Infinity` with
+any letter case and an optional sign for inactive channels. Enter each value
+as one whitespace-delimited token. XNet reports malformed fields with the
+trajectory, zone, row, and channel.
+Between samples XNet interpolates positive fluxes and valid
+temperatures geometrically. Flux ramps linearly to or from zero. If the
+zero-flux endpoint lacks a valid temperature, the ramp uses the active
+endpoint's spectral temperature. Zero flux contributes zero rate.
+
+At `idiag >= 6`, each `NNU` block prints the four interpolated fluxes, then
+one row per cross-section table entry with its index and four per-channel
+rates (s⁻¹). This replaces the previous five numeric fields after the
+index by removing the undefined cross-section field.
+
 ## The controls file
 
 Assign only the controls that differ from the [defaults](#controls-reference).
@@ -120,6 +150,7 @@ behave differently there.
 | `iprocess` | `0` | `>0` preprocesses the ASCII network (`sunet`, `netwinv`, `netsu`, ...) in `data_dir` before loading; `<=0` loads prepared files. |
 | `iweak0` | `1` | `>0` strong and weak reactions; `0` strong only; `<0` weak only. Below T9 = 0.01, a zone with `iweak0 /= 0` uses weak reactions only. |
 | `iscrn` | `1` | `>0` applies plasma screening, also in NSE; `<=0` disables it. |
+| `icoulomb` | `1` | `>0` includes EOS Coulomb corrections; `<=0` omits them. This setting is independent of `iscrn`. Legacy `EOS=HELMHOLTZ` requires `icoulomb > 0`. |
 | `ineutrino` | `0` | Nonzero includes neutrino-capture reactions, using the neutrino flux and temperature columns of each trajectory file. Not supported by the library. |
 
 **Zones and input files**
@@ -140,7 +171,7 @@ behave differently there.
 | `kstmx` | `9999` | Maximum outer integration steps per zone. |
 | `kitmx` | `5` | BE Newton iterations per step attempt. BDF uses `max(kitmx,3)` per Newton solve attempt. |
 | `ijac` | `1` | BE Jacobian rebuild interval, in Newton iterations. BDF ignores it. |
-| `iconvc` | `0` | BE: `0` tests the change in total mass (network plus auxiliary) since the start of the step against `tolm`; nonzero tests relative abundance corrections against `tolc`. BDF error norm: `0` infinity, `1` L1, `2` L2, `3` RMS; other values are not rejected, so use only these. |
+| `iconvc` | `0` | BE: `0` tests the change in total mass (network plus auxiliary) since the start of the step against `tolm`; nonzero tests relative abundance corrections against `tolc`. BDF error norm: `0` infinity, `1` L1, `2` L2, `3` RMS; BDF rejects all other values. |
 | `changemx` | `0.1` | BE target relative abundance change per step. BDF replaces it with `1e10`. |
 | `yacc` | `1e-7` | Abundance floor (`Y = X/A`) in the BE step-size estimate: changes of species below `yacc` are measured relative to `yacc`. BDF absolute tolerance (see below). |
 | `tolm` | `1e-6` | BE mass-change limit when `iconvc=0`. It is not a final `sum(X)=1` requirement. |
@@ -150,8 +181,10 @@ behave differently there.
 
 For BDF with `iconvc = 0` or `1`, species below `ymin` have zero weight and
 the error weight is otherwise `1/(tolc*max(|Y|,yacc))`. For `iconvc = 2` or `3`
-it is `1/(tolc*max(|Y|,ymin) + yacc)`. BE and BDF therefore read `iconvc=0`
-differently; for BDF it is not a mass-conservation test.
+it is `1/(tolc*max(|Y|,ymin) + yacc)`. BDF requires at least one of `yacc`
+and `ymin` to be positive because a zero-abundance species can otherwise
+produce a zero denominator. This requirement applies to standalone controls
+and the library API.
 
 **Self-heating**
 
@@ -170,7 +203,7 @@ differently; for BDF it is not a mass-conservation test.
 | `bin_file_base` | `'ts_'` | Binary history filename prefix. |
 | `ev_file_base` | `'ev_'` | ASCII history filename prefix. |
 | `nnucout` | `0` | Number of species in the ASCII history. |
-| `output_nuclei(i)` | none | Species names for the ASCII history. A name not in the network prints a warning and selects the last network species. |
+| `output_nuclei(i)` | none | Species names for the ASCII history. An unknown species among the first `nnucout` entries stops initialization, even with `itsout=0`. |
 
 Neither `idiag <= -2` nor `itsout = 0` silences every message: the network
 reader, preprocessor and EOS still print warnings and fatal errors.

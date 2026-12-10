@@ -8,5 +8,7 @@ entries, but make sure you don't have both for the same reaction. The number of 
 important for the code to know which kind of rate is coming.
 
 How to use logft rates in the standalone XNet:
-To activate the logft rates, you set iweak=2 (or -2 for weak rates only) in the control file. 
-Electron screening needs to be activated and the EOS needs to be setup to return the electron chemical potential.
+Set iweak0=2 (or -2 for weak rates only) in the xnet_controls namelist in controls.nml.
+XNet evaluates the EOS for the electron chemical potential even with screening and self-heating disabled.
+The Bahcall EOS approximates the kinetic potential with the zero-temperature Fermi energy,
+which is independent of temperature at fixed density and composition.
