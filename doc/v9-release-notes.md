@@ -11,6 +11,120 @@ The [v9 validation record](https://github.com/jaharris87/XNet/issues/132#issueco
 lists the checked source versions, configurations and remaining limits.
 Release publication is tracked in [issue #126](https://github.com/jaharris87/XNet/issues/126).
 
+## v9.1
+
+v9.1 adds asynchronous OpenMP-target execution and MPI-enabled library
+builds. It also corrects weak reaction rates, adds standalone neutral-current
+neutrino reactions, and repairs NSE output. The release is tracked in
+[issue #267](https://github.com/jaharris87/XNet/issues/267).
+
+### Accelerator execution
+
+- OpenMP-target kernels and transfers use tasks with explicit dependencies.
+  Some host joins remain, including the synchronization around ROCm library
+  calls. The CUDA/OpenACC path is still available. XNet checks accelerator
+  setup, reports failed dense factorizations with the relevant device state,
+  and maps the FFN neutrino-energy arrays used by offloaded rate calculations.
+  [OpenMP offload #65](https://github.com/jaharris87/XNet/issues/65) ·
+  [Lifecycle and LU #64](https://github.com/jaharris87/XNet/issues/64) ·
+  [FFN mapping #278](https://github.com/jaharris87/XNet/issues/278)
+- Build CCE OpenMP-target configurations sequentially within one checkout, or
+  use separate source checkouts as well as separate build directories. CCE
+  writes accelerator intermediates into the working directory.
+  [Build guidance](development/build-and-test.md) ·
+  [CCE concurrent builds #303](https://github.com/jaharris87/XNet/issues/303)
+
+### Library and application changes
+
+- CPU and GPU libraries accept `MPI_MODE=ON`. Initialize MPI before
+  `xnet_initialize` and finalize MPI after `xnet_finalize`. Every rank in
+  `MPI_COMM_WORLD` calls XNet initialization and finalization together, outside
+  OpenMP parallel regions. Pass the same XNet controls on every rank except
+  `iprocess`, for which rank 0's value determines preprocessing. Rank 0 checks
+  and reads the network and Starkiller EOS table, then broadcasts the data.
+  Burns and NSE queries remain rank-local. Each GPU rank selects its own
+  device, and a GPU setup failure is returned on all ranks. If GPU cleanup
+  fails during finalization, only the affected rank retries that cleanup.
+  `MPI_MODE=OFF` retains local initialization. [MPI builds](library-api.md#mpi-builds) ·
+  [MPI library #256](https://github.com/jaharris87/XNet/issues/256)
+- Set the integer `icoulomb` in `controls.nml` or `xnet_controls_t` to control
+  the EOS Coulomb contribution to the heat capacity used in self-heating.
+  Positive values include the correction (default `1`). Zero or negative
+  values omit it. This is independent of nuclear screening (`iscrn`). The
+  pruned Starkiller heat-capacity calculation now uses the full EOS cutoff.
+  It drops the Coulomb terms if including them would give nonpositive pressure
+  or energy. Self-heating near that cutoff can change even with the default
+  setting. The tested warm-state heat capacities and default self-heating
+  histories matched the baseline bit for bit. Legacy `EOS=HELMHOLTZ` requires
+  a positive setting. Application `EOS=EXTERNAL` providers must apply the
+  setting themselves to honor it. Rebuild
+  applications against the updated `xnet_controls_t`. A replacement EOS at
+  `STARKILLER_HELMHOLTZ_PATH` must accept the optional `include_coulomb`
+  argument to `actual_eos_init`.
+  [Library controls](library-api.md#controls-in-the-library) ·
+  [EOS Coulomb control #263](https://github.com/jaharris87/XNet/issues/263) ·
+  [Starkiller comparisons](https://github.com/jaharris87/XNet/pull/315#issuecomment-7562269067)
+
+### Scientific results and standalone compatibility
+
+- The log(ft) electron and positron capture rates now use the signed total
+  lepton chemical potentials. Their temperature derivatives include the EOS
+  contribution at fixed density and composition. These changes can affect
+  capture rates in prescribed-temperature runs and the Jacobian in coupled
+  self-heating runs. [Log(ft) capture #270](https://github.com/jaharris87/XNet/issues/270)
+- Standalone neutral-current rates now include the appropriate electron and
+  heavy-lepton neutrino or antineutrino contributions. For each incident
+  channel, flux must be finite and nonnegative. Positive flux requires a
+  finite, positive spectral temperature. At zero flux, a missing or unusable
+  temperature gives zero contribution at that endpoint. `NaN`, `Inf`, and
+  `Infinity` temperature tokens, including signed and mixed-case spellings,
+  work on CCE for inactive channels. Scripts reading `NNU` diagnostics at
+  `idiag >= 6` should expect four per-channel rates after the table index.
+  [Trajectory fields and interpolation](running-xnet.md#incident-neutrinos-in-ascii-trajectories) ·
+  [Neutral-current rates #271](https://github.com/jaharris87/XNet/issues/271) ·
+  [CCE reader #317](https://github.com/jaharris87/XNet/issues/317)
+- BDF requires `iconvc` in `0:3` and at least one of `yacc` and `ymin` to be
+  positive. Standalone runs reject invalid controls before evolution, and
+  `xnet_initialize` returns `xnet_invalid`. A standalone run now stops if it
+  exhausts the thermodynamic timestep reductions at any diagnostic level.
+  [Controls reference](running-xnet.md#controls-reference) ·
+  [BDF controls #272](https://github.com/jaharris87/XNet/issues/272) ·
+  [Thermal timestep #276](https://github.com/jaharris87/XNet/issues/276)
+- `xnse` can read solely from stdin with both history filename lists omitted.
+  Binary histories include the initialized species header and the standard
+  six scalar fields per step, with zero neutrino energy loss rate.
+  [NSE output and stdin #274](https://github.com/jaharris87/XNet/issues/274)
+
+### Qualification and limits
+
+The [v9.1 qualification record](https://github.com/jaharris87/XNet/issues/267)
+links the tested revisions, compiler settings and comparisons. The integrated
+runs used `ab90415`. The targeted Frontier retest used `8dec9b3` with the
+standalone input fix. The follow-up at `37782a1` added a regression assertion
+with the same production source, and the merge at `8f17bff` has the same tree
+as `37782a1`.
+
+| Configuration | Coverage |
+| --- | --- |
+| GNU CPU | Hosted serial regressions, components, DEBUG, CPU OpenMP and MPI. Local checks cover dense and MA48 libraries. Sequential oneMKL 2026.1 PARDISO was checked on Linux with GNU Fortran 11.4, including MPI using Open MPI 4.1.2. |
+| Frontier, CCE 20.0.0 / ROCm and hipfort 6.4.2 / MI250X | OpenMP task ordering, partial batches, BE and BDF self-heating, FFN and log(ft), GPU library and MPI, EOS Coulomb control, and a targeted retest of the standalone neutrino reader. |
+| Perlmutter, NVHPC 26.5 / CUDA 13.2 / A100 | OpenACC, partial batches and self-heating, FFN, log(ft), standalone NNU and timestep failure, GPU library and MPI, and a 60-rank CHIMERA integration run. |
+| Flash-X and CHIMERA EOS checks | Two-rank Flash-X Cellular runs and CHIMERA CPU checks covered EOS Coulomb control. |
+
+The Frontier BDF CPU/GPU comparison reached the same final times with matching
+step and solver path counts. Maximum differences were `3.01e-5 GK` in
+temperature and `1.82e-5` in mass fraction. The maintainer accepted those
+differences. The earlier intermittent Perlmutter short-call timing assertion
+did not recur in the integrated run and remains tracked in #178. The GPU
+checks apply to the listed builds and workloads. See the records for device
+placement, numerical limits, and omissions.
+[Frontier](https://github.com/jaharris87/XNet/issues/267#issuecomment-7571571783) ·
+[CPU and MA48](https://github.com/jaharris87/XNet/issues/267#issuecomment-7565317137) ·
+[Perlmutter and oneMKL](https://github.com/jaharris87/XNet/issues/267#issuecomment-7571347610) ·
+[Flash-X and CHIMERA EOS](https://github.com/jaharris87/XNet/issues/263#issuecomment-7562686884) ·
+[#65 closeout](https://github.com/jaharris87/XNet/issues/65#issuecomment-7589023671) ·
+[Timing assertion #178](https://github.com/jaharris87/XNet/issues/178)
+
 ## v9.0.1
 
 v9.0.1 corrects three screening defects and allows CPU library builds with
@@ -66,9 +180,8 @@ CCE 21.0.4 and ROCm 7.0.2 on Frontier, and with the v9.0 stack (CCE 20.0.0,
 ROCm 6.4.2). The ROCm 7.0.2 build used hipfort 7.0.2 built with CCE 21.0.4;
 with the OLCF hipfort 7.0.2 module, linking `xnet` fails on the undefined
 `rocblas_dgemm_kernel_name`. MPI and application builds were not rerun for
-v9.0.1. The sections below
-describe v9.0, including its checked configurations; the Known limits list
-is current for v9.0.1.
+v9.0.1. The sections below describe the v9.0 standalone and library migration,
+earlier numerical changes, and historical v9.0 qualification.
 
 ## Upgrading standalone runs
 
@@ -89,22 +202,6 @@ is current for v9.0.1.
 - **Update scripts that read `net_diag`.** The controls echoed at the top of
   each `net_diag` file are now a complete, re-readable `&xnet_controls`
   block instead of v8's `control` layout.
-
-## Changes after v9.0.1
-
-- **MPI library builds**
-  ([#256](https://github.com/jaharris87/XNet/issues/256)). CPU and GPU
-  `make libxnet` accept `MPI_MODE=ON`. Rank 0 then checks, optionally preprocesses and
-  reads the network and Starkiller EOS table and broadcasts them, so other
-  ranks no longer open these files. `xnet_initialize` and `xnet_finalize`
-  become collective over `MPI_COMM_WORLD` and must be called on every rank
-  together; the application initializes and finalizes MPI, and XNet leaves it
-  initialized. Burns and NSE queries remain rank-local. Callers that run
-  rank-0 preprocessing between barriers must call initialization on every
-  rank instead. In GPU builds each rank selects its own device, and a GPU
-  setup failure on one rank fails initialization on every rank; see
-  [MPI builds](library-api.md#mpi-builds). `MPI_MODE=OFF` libraries are
-  unchanged.
 
 ## Coupling an application
 
@@ -203,9 +300,9 @@ requirement.
 - The library supports one initialized network per process. CPU library
   builds use the dense, MA48 or oneMKL PARDISO solver (added in v9.0.1,
   [#257](https://github.com/jaharris87/XNet/issues/257)), with `MPI_MODE=OFF`
-  or, after v9.0.1, `MPI_MODE=ON`
+  or, as of v9.1, `MPI_MODE=ON`
   ([#256](https://github.com/jaharris87/XNet/issues/256)); GPU library builds
-  use the dense solver, with `MPI_MODE=OFF` or, after v9.0.1, `MPI_MODE=ON`.
+  use the dense solver, with `MPI_MODE=OFF` or, as of v9.1, `MPI_MODE=ON`.
   It does not support incident-neutrino histories. Concurrent GPU host calls
   and more than one device per process are neither supported nor checked.
 - OpenMP-target GPU builds require `OPENMP_MODE=OFF`, also for standalone

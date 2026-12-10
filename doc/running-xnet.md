@@ -55,6 +55,9 @@ The [regression README](../test/regression/README.md) lists the other
 maintained cases. Their `controls.nml` files and the
 [historical recipes](development/legacy-recipes.md) show inputs for further networks.
 
+The standalone ASCII reader uses at most the first 50,000 history rows after
+the four-line header. It does not read or report additional rows.
+
 ### Incident neutrinos in ASCII trajectories
 
 When `ineutrino` is nonzero, each history row may include four incident number
@@ -66,9 +69,12 @@ flavors for neutrinos and antineutrinos, respectively. Each neutral-current
 rate includes the matching electron and heavy-lepton contributions.
 
 Omitted trailing fluxes default to zero. Fluxes must be finite and
-nonnegative. A positive flux requires a finite, positive spectral
-temperature. Enter each value as a single number separated by whitespace.
-XNet reports malformed fields with the trajectory, zone, row, and channel.
+nonnegative. A positive flux requires a finite, positive spectral temperature.
+For a zero-flux channel, a nonpositive or nonfinite temperature is treated as
+unavailable. The temperature field accepts `NaN`, `Inf`, and `Infinity` with
+any letter case and an optional sign for inactive channels. Enter each value
+as one whitespace-delimited token. XNet reports malformed fields with the
+trajectory, zone, row, and channel.
 Between samples XNet interpolates positive fluxes and valid
 temperatures geometrically. Flux ramps linearly to or from zero. If the
 zero-flux endpoint lacks a valid temperature, the ramp uses the active
@@ -197,7 +203,7 @@ and the library API.
 | `bin_file_base` | `'ts_'` | Binary history filename prefix. |
 | `ev_file_base` | `'ev_'` | ASCII history filename prefix. |
 | `nnucout` | `0` | Number of species in the ASCII history. |
-| `output_nuclei(i)` | none | Species names for the ASCII history. A name not in the network prints a warning and selects the last network species. |
+| `output_nuclei(i)` | none | Species names for the ASCII history. An unknown species among the first `nnucout` entries stops initialization, even with `itsout=0`. |
 
 Neither `idiag <= -2` nor `itsout = 0` silences every message: the network
 reader, preprocessor and EOS still print warnings and fatal errors.
