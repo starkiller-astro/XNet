@@ -26,7 +26,7 @@ Contains
     Use xnet_conditions, Only: t, tt, tdel, tdel_next, tdel_old, t9, t9o, t9t, rho, &
       & rhot, t9dot, nt, ntt, ints, intso, tstop, tdelstart, nh, th, t9h, rhoh, t9rhofind
     Use xnet_controls, Only: changemx, changemxt, idiag, iheat, iscrn, iweak, lun_diag, yacc, ymin, szbatch, &
-      & nzbatchmx, lzactive, gpu_queue
+      & nzbatchmx, lzactive, gpu_queue, thermo_file
     Use xnet_types, Only: dp
     Use xnet_util, Only: xnet_terminate
     Implicit None
@@ -39,6 +39,7 @@ Contains
 
     ! Local variables
     Real(dp), Parameter :: changeth = 0.1
+    Integer, Parameter :: max_therm_reductions = 10
     Real(dp) :: changest, yfloor
     Real(dp) :: rtau_y(ny), changey, tdel_dy(nzbatchmx)
     Real(dp) :: rtau_t9, changet9, tdel_dt9(nzbatchmx)
@@ -197,78 +198,102 @@ Contains
       EndDo
     EndIf
 
-    ! For varying temperature and density, capture thermodynamic features
     If ( iheat == 0 ) Then
 
-      ! Make sure to not skip any features in the temperature or density profiles by checking
-      ! for profile monotonicity between t and t+del
       !XDIR XLOOP_OUTER(1) XASYNC(gpu_queue) &
-      !XDIR XPRESENT(mask,nh,th,t9h,rhoh,t,tt,nt,ntt,t9,t9t,rho,rhot,tdel,tstop,tdel_stop,dtherm)
+      !XDIR XPRESENT(mask,nh,th,t9h,rhoh,tt,ntt,t9t,rhot)
       Do izb = 1, nzbatchmx
         If ( mask(izb) .and. nh(izb) > 1 ) Then
           Call t9rhofind(kstep,tt(izb),ntt(izb),t9t(izb),rhot(izb), &
             & nh(izb),th(:,izb),t9h(:,izb),rhoh(:,izb))
-          If ( ntt(izb)-1 > nt(izb) ) Then
-            !XDIR XLOOP_SERIAL(1)
-            Do j = nt(izb), ntt(izb)-1
-              If ( t9h(j,izb) > t9(izb) .and. t9h(j,izb) > t9t(izb) ) Then
-                tdel(izb) = th(j,izb) - t(izb)
-                Exit
-              ElseIf ( t9h(j,izb) < t9(izb) .and. t9h(j,izb) < t9t(izb) ) Then
-                tdel(izb) = th(j,izb) - t(izb)
-                Exit
-              ElseIf ( rhoh(j,izb) > rho(izb) .and. rhoh(j,izb) > rhot(izb) ) Then
-                tdel(izb) = th(j,izb) - t(izb)
-                Exit
-              ElseIf ( rhoh(j,izb) < rho(izb) .and. rhoh(j,izb) < rhot(izb) ) Then
-                tdel(izb) = th(j,izb) - t(izb)
-                Exit
-              EndIf
-            EndDo
-            If ( tdel(izb) == tdel_stop(izb) ) Then
-              tt(izb) = tstop(izb)
-            Else
-              tt(izb) = min(t(izb) + tdel(izb), tstop(izb))
-            EndIf
-          EndIf
+        EndIf
+      EndDo
 
-          ! Limit timestep if fractional density change is larger than changeth (10% by default)
-          ! or fraction temperature change is larger than 0.1*changeth (1% by default)
-          dtherm(izb) = 0.0
-          !XDIR XLOOP_SERIAL(1)
-          Do i = 1, 10
-            Call t9rhofind(kstep,tt(izb),ntt(izb),t9t(izb),rhot(izb), &
-              & nh(izb),th(:,izb),t9h(:,izb),rhoh(:,izb))
-            If ( t9(izb) > 0.0 ) Then
-              dtherm(izb) = 10.0*abs(t9t(izb)-t9(izb))/t9(izb) + abs(rhot(izb)-rho(izb))/rho(izb)
-            EndIf
-            If ( dtherm(izb) < changeth ) Then
-              Exit
-            Else
-              tdel(izb) = 0.5*tdel(izb)
+      ! For varying temperature and density, capture thermodynamic features
+      If ( allocated(thermo_file) ) Then
+
+        ! Make sure to not skip any features in the temperature or density profiles by checking
+        ! for profile monotonicity between t and t+del
+        !XDIR XLOOP_OUTER(1) XASYNC(gpu_queue) &
+        !XDIR XPRESENT(mask,nh,th,t9h,rhoh,t,tt,nt,ntt,t9,t9t,rho,rhot,tdel,tstop,tdel_stop,dtherm)
+        Do izb = 1, nzbatchmx
+          dtherm(izb) = 0.0_dp
+          If ( mask(izb) .and. nh(izb) > 1 ) Then
+            If ( ntt(izb)-1 > nt(izb) ) Then
+              !XDIR XLOOP_SERIAL(1)
+              Do j = nt(izb), ntt(izb)-1
+                If ( t9h(j,izb) > t9(izb) .and. t9h(j,izb) > t9t(izb) ) Then
+                  tdel(izb) = th(j,izb) - t(izb)
+                  Exit
+                ElseIf ( t9h(j,izb) < t9(izb) .and. t9h(j,izb) < t9t(izb) ) Then
+                  tdel(izb) = th(j,izb) - t(izb)
+                  Exit
+                ElseIf ( rhoh(j,izb) > rho(izb) .and. rhoh(j,izb) > rhot(izb) ) Then
+                  tdel(izb) = th(j,izb) - t(izb)
+                  Exit
+                ElseIf ( rhoh(j,izb) < rho(izb) .and. rhoh(j,izb) < rhot(izb) ) Then
+                  tdel(izb) = th(j,izb) - t(izb)
+                  Exit
+                EndIf
+              EndDo
               If ( tdel(izb) == tdel_stop(izb) ) Then
                 tt(izb) = tstop(izb)
               Else
                 tt(izb) = min(t(izb) + tdel(izb), tstop(izb))
               EndIf
             EndIf
-          EndDo
-        EndIf
-      EndDo
-      If ( idiag >= 2 ) Then
-        !XDIR XUPDATE XWAIT(gpu_queue) &
-        !XDIR XHOST(dtherm,tdel,t9t,rhot)
-        Do izb = 1, nzbatchmx
-          If ( mask(izb) .and. nh(izb) > 1 ) Then
-            izone = szbatch + izb - 1
-            If ( dtherm(izb) >= changeth ) Then
-              Write(lun_diag,"(a,i2,a,i5,3es24.16)") &
-                & 'Error in Thermo variations after ',i,' reductions',izone,tdel(izb),t9t(izb),rhot(izb)
-              Call xnet_terminate('Error in Thermo variations')
-            EndIf
-            Write(lun_diag,"(a5,2i5,2es23.15)") 'T9del',kstep,izone,tdel(izb),dtherm(izb)
+
+            ! Limit timestep if fractional density change is larger than changeth (10% by default)
+            ! or fraction temperature change is larger than 0.1*changeth (1% by default)
+            !XDIR XLOOP_SERIAL(1)
+            Do i = 1, max_therm_reductions
+              Call t9rhofind(kstep,tt(izb),ntt(izb),t9t(izb),rhot(izb), &
+                & nh(izb),th(:,izb),t9h(:,izb),rhoh(:,izb))
+              If ( t9(izb) > 0.0 ) Then
+                dtherm(izb) = 10.0*abs(t9t(izb)-t9(izb))/t9(izb) + abs(rhot(izb)-rho(izb))/rho(izb)
+              EndIf
+              If ( dtherm(izb) < changeth ) Then
+                Exit
+              Else
+                tdel(izb) = 0.5*tdel(izb)
+                If ( tdel(izb) == tdel_stop(izb) ) Then
+                  tt(izb) = tstop(izb)
+                Else
+                  tt(izb) = min(t(izb) + tdel(izb), tstop(izb))
+                EndIf
+              EndIf
+            EndDo
           EndIf
         EndDo
+        !XDIR XUPDATE XWAIT(gpu_queue) &
+        !XDIR XHOST(dtherm)
+
+        If ( any(dtherm >= changeth ) ) Then
+          !XDIR XUPDATE XWAIT(gpu_queue) &
+          !XDIR XHOST(tdel,t9t,rhot)
+          Do izb = 1, nzbatchmx
+            If ( mask(izb) .and. nh(izb) > 1 ) Then
+              izone = szbatch + izb - 1
+              If ( dtherm(izb) >= changeth ) Then
+                Write(lun_diag,"(a,i2,a,i5,3es24.16)") &
+                  & 'Error in Thermo variations after ',max_therm_reductions,' reductions',izone,tdel(izb),t9t(izb),rhot(izb)
+                Flush(lun_diag)
+                Call xnet_terminate('Error in Thermo variations')
+              EndIf
+            EndIf
+          EndDo
+        EndIf
+
+        If ( idiag >= 2 ) Then
+          !XDIR XUPDATE XWAIT(gpu_queue) &
+          !XDIR XHOST(tdel)
+          Do izb = 1, nzbatchmx
+            If ( mask(izb) .and. nh(izb) > 1 ) Then
+              izone = szbatch + izb - 1
+              Write(lun_diag,"(a5,2i5,2es23.15)") 'T9del',kstep,izone,tdel(izb),dtherm(izb)
+            EndIf
+          EndDo
+        EndIf
       EndIf
     EndIf
 

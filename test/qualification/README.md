@@ -38,6 +38,17 @@ not assertions.
 
 ## Focused helper checks
 
+The prescribed-trajectory timestep check uses the same ten-zone fixture with
+heating disabled. It checks an exhausted reduction limit in zone 3 at quiet
+and verbose diagnostic levels, then compares successful constant-history
+outputs between those levels. Run it with a serial executable:
+
+```bash
+python3 test/qualification/thermo_limit.py build/GNU-OPT/bin/xnet
+```
+
+This CPU check does not qualify accelerator data transfers.
+
 From the repository root:
 
 ```bash
