@@ -242,7 +242,7 @@ Contains
 
     !XDIR XLOOP(2) XASYNC(gpu_queue) &
     !XDIR XPRESENT(mask,t9,lt1,ene,rf,dlnrfdt9,has_logft,ffnsum,ffn_ec,ffn_beta) &
-    !XDIR XPRESENT(phasei,dphaseidt9) &
+    !XDIR XPRESENT(ffnenu,qkffn,phasei,dphaseidt9) &
     !XDIR XPRIVATE(enel,le1,dt9,rdt9,dene,rdene,i1,i2,i3,i4,table_slope) &
     !XDIR XPRIVATE(dr1,dr2,r1,r2,dr1_ec,dr2_ec,rf_ec,rf_beta,drbeta_dt,drec_dt) &
     !XDIR XPRIVATE(qdr1,qdr2,qr1,qr2,qk)
