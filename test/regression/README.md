@@ -83,7 +83,9 @@ failures; and out-of-policy values or invariants as comparison failures.
 readers already use; these tests skip when NumPy is absent. Run them with:
 
 ```bash
-python3 -m pytest test/regression/test_history_readers.py --xnet-executable=/path/to/xnet
+python3 -m pytest test/regression/test_history_readers.py \
+    --xnet-executable="$PWD/build/regression-serial/bin/xnet" \
+    --xnse-executable="$PWD/build/regression-serial/bin/xnse"
 ```
 
 The test writes fresh one-zone public alpha histories with zero, two (reordered),
@@ -94,10 +96,13 @@ empty and single-step histories, zero fluxes, and the older five-scalar binary
 layout using modified copies of fresh records. Corrupt record trailers,
 truncation, foreign byte order, and eight-byte markers must raise `ValueError`.
 
+The standalone SN160 case reads the binary history from `xnse` and checks the
+species, composition, and current six-scalar step layout with zero `sqnu`.
+
 `read_ts_file` supports native-endian four-byte sequential record markers and
 integers with eight-byte reals. It consumes the current `sqnu` scalar without
-adding it to the established ten-item return tuple. The five-scalar layout
-still written by `nse_slice` is recognized by its record length. Other compiler
+adding it to the established ten-item return tuple. It recognizes the historical
+five-scalar layout by its record length. Other compiler
 record conventions (including split subrecords), byte orders, and layouts are
 unsupported. `last=True` checks the headers, file-length alignment, and final
 record; it does not scan intervening step records. The ASCII reader follows

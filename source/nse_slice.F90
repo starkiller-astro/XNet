@@ -24,8 +24,8 @@ Program nse_slice
   Implicit None
 
   ! Local variables
-  Integer, Parameter :: itimer_reset = 0
   Integer, Parameter :: max_line_length = 1024
+  Real(dp), Parameter :: sqnu = 0.0_dp ! No neutrino energy loss rate is computed for an NSE state.
   Character(80) :: data_dir, data_desc, thermo_desc, abund_desc
   Character(80) :: diag_file_base = 'nse_diag'
   Character(80) :: diag_file, bin_file, inab_file, thermo_file
@@ -40,7 +40,7 @@ Program nse_slice
   nproc = parallel_nprocs()
 
   ! Read user-defined controls
-  Call read_controls(data_dir)
+  Call read_controls(data_dir,nse_from_stdin=.true.)
 
   ! Open diagnositic output file
   If ( idiag >= 0 ) Then
@@ -49,6 +49,13 @@ Program nse_slice
     Call name_ordered(diag_file,1,1)
     Open(newunit=lun_diag, file=diag_file)
   EndIf
+
+  ! Pre-process the nuclear and reaction data if requested.
+  If ( iprocess > 0 ) Call net_preprocess(lun_stdout,data_dir,data_dir)
+
+  ! Read nuclear dataset
+  Call nuclear_data_initialize(data_dir,data_desc)
+  Call reaction_data_initialize(data_dir)
 
   ! Open the binary time series file
   If ( itsout > 0 ) Then
@@ -79,13 +86,6 @@ Program nse_slice
     ifl_term = 0
     Write(lun_ts) mflx,ifl_orig,ifl_term
   EndIf
-
-  ! In requested, pre-process the nuclear and reaction data.
-  If ( iprocess > 0 ) Call net_preprocess(lun_stdout,data_dir,data_dir)
-
-  ! Read nuclear dataset
-  Call nuclear_data_initialize(data_dir,data_desc)
-  Call reaction_data_initialize(data_dir)
 
   ! Read data on matching forward and reverse reactions
   Call match_initialize(data_dir)
@@ -146,15 +146,13 @@ Program nse_slice
       Write(lun_diag,"(8x,7es10.3)") &
         & timer_nse,timer_nsesolv,timer_nsenrap,timer_nsels,timer_nseeval,timer_nsescrn,timer_nseinit
     EndIf
-    If ( itimer_reset > 0 ) Call reset_timers
-
     If ( itsout > 0 ) Then
       Call benuc(ynse,enb,enm)
       t = 0.0_dp
       tdel = 1.0_dp
       flx = 0.0_dp
       edot = -enm
-      Write(lun_ts) kstep, t, t9, rho, tdel, edot, ynse, flx
+      Write(lun_ts) kstep, t, t9, rho, sqnu, tdel, edot, ynse, flx
     EndIf
   EndDo
 

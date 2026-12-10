@@ -7,9 +7,9 @@ def read_ts_file(file_name, debug=False, last=False, print_positions=False):
     Supports native-endian 4-byte record markers and integers, and 8-byte
     reals. Other compiler record conventions and byte orders are unsupported.
     Current step records include sqnu (not returned); the older five-scalar
-    layout, also written by nse_slice, remains readable. Malformed or truncated
-    records raise ValueError when read. ``last=True`` checks the headers and
-    final row without scanning intervening steps.
+    layout remains readable. Malformed or truncated records raise ValueError
+    when read. ``last=True`` checks the headers and final row without scanning
+    intervening steps.
     """
     import numpy as np
 

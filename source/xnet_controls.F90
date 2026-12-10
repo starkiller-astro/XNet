@@ -286,15 +286,17 @@ Contains
     Return
   End Subroutine validate_xnet_controls
 
-  Subroutine validate_standalone_controls(controls,ierr,message)
+  Subroutine validate_standalone_controls(controls,ierr,message,nse_from_stdin)
     !-----------------------------------------------------------------------------------------------
     ! Validate common controls plus the nuclear data directory and per-zone abundance/trajectory
-    ! input file pairs required by the standalone XNet driver.
+    ! input file pairs required by the standalone XNet driver. The NSE calculator may omit both lists
+    ! after normalization has sized the arrays.
     !-----------------------------------------------------------------------------------------------
     Implicit None
 
     ! Input arguments
     Type(xnet_controls_t), Intent(in) :: controls
+    Logical, Optional, Intent(in) :: nse_from_stdin
 
     ! Output arguments
     Integer, Intent(out) :: ierr
@@ -305,6 +307,12 @@ Contains
 
     Call validate_xnet_controls(controls,ierr,message)
     If ( ierr /= 0 ) Return
+
+    If ( present(nse_from_stdin) ) Then
+      If ( nse_from_stdin .and. len_trim(controls%data_dir) > 0 .and. &
+        & size(controls%inab_files) >= controls%nzone .and. size(controls%thermo_files) >= controls%nzone .and. &
+        & all(len_trim(controls%inab_files) == 0) .and. all(len_trim(controls%thermo_files) == 0) ) Return
+    EndIf
 
     ierr = 1
     If ( len_trim(controls%data_dir) == 0 ) Then
@@ -427,7 +435,7 @@ Contains
     Return
   End Subroutine controls_initialize
 
-  Subroutine apply_standalone_controls(controls,data_dir)
+  Subroutine apply_standalone_controls(controls,data_dir,nse_from_stdin)
     !-----------------------------------------------------------------------------------------------
     ! Validate and apply controls for the standalone driver, including per-zone input filenames.
     ! Terminates on invalid configuration.
@@ -437,6 +445,7 @@ Contains
 
     ! Input arguments
     Type(xnet_controls_t), Intent(in) :: controls
+    Logical, Optional, Intent(in) :: nse_from_stdin
 
     ! Output arguments
     Character(*), Intent(out) :: data_dir
@@ -445,7 +454,7 @@ Contains
     Character(256) :: message
     Integer :: ierr
 
-    Call validate_standalone_controls(controls,ierr,message)
+    Call validate_standalone_controls(controls,ierr,message,nse_from_stdin)
     If ( ierr /= 0 ) Call xnet_terminate(trim(message))
 
     Call controls_initialize(controls,ierr,message)
@@ -494,12 +503,15 @@ Contains
   ! Standalone Namelist I/O and MPI Broadcast
   !=================================================================================================
 
-  Subroutine read_controls(data_dir)
+  Subroutine read_controls(data_dir,nse_from_stdin)
     !-----------------------------------------------------------------------------------------------
     ! Read, validate, broadcast, and apply standalone controls from controls.nml.
     !-----------------------------------------------------------------------------------------------
     Use xnet_util, Only: xnet_terminate
     Implicit None
+
+    ! Input arguments
+    Logical, Optional, Intent(in) :: nse_from_stdin
 
     ! Output arguments
     Character(80), Intent(out) :: data_dir
@@ -509,14 +521,14 @@ Contains
     Character(256) :: message
     Integer :: ierr
 
-    Call read_xnet_controls(controls,standalone_controls_file,ierr,message)
+    Call read_xnet_controls(controls,standalone_controls_file,ierr,message,nse_from_stdin)
     If ( ierr /= 0 ) Call xnet_terminate(trim(message))
-    Call apply_standalone_controls(controls,data_dir)
+    Call apply_standalone_controls(controls,data_dir,nse_from_stdin)
 
     Return
   End Subroutine read_controls
 
-  Subroutine read_xnet_controls(controls,filename,ierr,message)
+  Subroutine read_xnet_controls(controls,filename,ierr,message,nse_from_stdin)
     !-----------------------------------------------------------------------------------------------
     ! Initialize default controls on the I/O rank, read the root namelist and any layered
     ! include_files, normalize standalone filename arrays, validate standalone requirements, and
@@ -528,6 +540,7 @@ Contains
 
     ! Input arguments
     Character(*), Intent(in) :: filename
+    Logical, Optional, Intent(in) :: nse_from_stdin
 
     ! Output arguments
     Type(xnet_controls_t), Intent(out) :: controls
@@ -548,8 +561,8 @@ Contains
       If ( len_trim(message) == 0 ) Then
         Call read_controls_file(controls,normalized_filename,1,ancestor_paths,message)
       EndIf
-      If ( len_trim(message) == 0 ) Call normalize_xnet_controls(controls,message)
-      If ( len_trim(message) == 0 ) Call validate_standalone_controls(controls,ierr,message)
+      If ( len_trim(message) == 0 ) Call normalize_xnet_controls(controls,message,nse_from_stdin)
+      If ( len_trim(message) == 0 ) Call validate_standalone_controls(controls,ierr,message,nse_from_stdin)
       If ( len_trim(message) /= 0 ) ierr = 1
     EndIf
 
@@ -961,13 +974,16 @@ Contains
     Return
   End Subroutine read_controls_file
 
-  Subroutine normalize_xnet_controls(controls,message)
+  Subroutine normalize_xnet_controls(controls,message,nse_from_stdin)
     !-----------------------------------------------------------------------------------------------
     ! Resize standalone input filename arrays to nzone, verify paired entries, and expand a single
     ! ASCII input-file pair to one numbered pair per zone when nzone > 1.
     !-----------------------------------------------------------------------------------------------
     Use xnet_util, Only: name_ordered
     Implicit None
+
+    ! Input arguments
+    Logical, Optional, Intent(in) :: nse_from_stdin
 
     ! Input/Output arguments
     Type(xnet_controls_t), Intent(inout) :: controls
@@ -992,6 +1008,11 @@ Contains
 
     Call resize_input_controls(controls,controls%nzone,message)
     If ( len_trim(message) /= 0 ) Return
+
+    ! The stdin-driven NSE calculator may omit both filename lists.
+    If ( present(nse_from_stdin) ) Then
+      If ( nse_from_stdin .and. max(last_inab_index,last_thermo_index) == 0 ) Return
+    EndIf
 
     ! Verify that every zone with an input filename supplies both abundance and thermo files.
     last_input_index = 0
