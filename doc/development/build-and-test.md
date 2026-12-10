@@ -134,6 +134,29 @@ make --no-print-directory print-CMODE
 make --no-print-directory print-MATRIX_SOLVER
 ```
 
+## OpenMP target tasks
+
+In OpenMP-offload builds the async-queue directive macros become target tasks
+([issue 65](https://github.com/jaharris87/XNet/issues/65)): an OpenACC
+`async(gpu_queue)` becomes `nowait depend(inout:gpu_queue)`, a `wait(gpu_queue)`
+clause on an update becomes `depend(inout:gpu_queue)`, and a standalone queue
+wait becomes `taskwait depend(inout:gpu_queue)`. OpenMP-only joins keep
+mapped routine-local storage alive through its mapping release. With HIP/ROCm,
+the wrappers join the queue before library calls. Batched LU factorization
+shares a stream with the subsequent solve, which synchronizes before its
+results are read. Diagnostic reads synchronize explicitly. OpenMP offload
+with cuBLAS or MAGMA configures but is untested, and several wrappers lack
+those synchronizations. OpenACC changes are confined to the API waits at
+initialization and on host-array calls.
+
+The Frontier hardware check uses Cray Fortran 21.0.4 with ROCm 7.0.2.
+GNU Fortran 16.2.0 drops `depend` on combined `target teams distribute`
+constructs. Use the ordering probe before using a different compiler for
+OpenMP offload. XNet's timers bracket host code, so in these builds a routine's timer
+includes only enqueue and blocking time, and queued work is charged to the next
+wait. See [`test/qualification/omp_tasks/README.md`](../../test/qualification/omp_tasks/README.md)
+for the mapping, the ordering checks and their limits.
+
 ## Perlmutter NVIDIA CPU OpenMP stack workaround
 
 For Perlmutter NVIDIA/LibSci dense CPU OpenMP runs, set this in the launch

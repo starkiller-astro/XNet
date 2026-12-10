@@ -1004,6 +1004,14 @@ current module files and archive:
 - Remove dependence on `XNET_EMBEDDING_CPU`. Make selects the API source and
   rejects unsupported library configurations; `XNET_CPPFLAGS` supplies the
   current definitions if the application includes `xnet_macros.fh`.
+- In OpenMP-offload builds, `XASYNC(q)` and `XWAIT(q)` in `xnet_macros.fh` now
+  expand to `nowait depend(inout:q)` and `depend(inout:q)`, so `q` must be a
+  variable, and a standalone wait must use `XWAIT_QUEUE(q)` (`taskwait depend(inout:q)`).
+  Applications that include the header get deferred target tasks where they
+  previously got synchronous regions. The public `xnet_*` calls return with
+  XNet's own target tasks complete. Their waits join work on the XNet queue.
+  Complete any application OpenMP target tasks that write XNet's inputs before
+  calling the public API.
 - Calls may omit the newer optional arguments; pass `gpu_context`,
   `aux_x/aux_a/aux_z`, `max_steps_taken` and `data_on_device` by keyword.
 - History filenames end in `_callN_zoneZ` instead of `_callN_laneL`; the

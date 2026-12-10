@@ -206,6 +206,10 @@ Contains
     !XDIR XEXIT_DATA XASYNC(gpu_queue) &
     !XDIR XCOPYOUT(ye,cv,etae,detaedt9) &
     !XDIR XDELETE(mask,t9,rho,y,xext,aext,zext)
+#if defined(XNET_OMP_OL)
+    ! Finish tasks that use routine-local mappings before returning.
+    !$omp taskwait depend(inout:gpu_queue)
+#endif
 
     Return
   End Subroutine eos_interface_vector
@@ -325,6 +329,10 @@ Contains
     !XDIR XEXIT_DATA XASYNC(gpu_queue) &
     !XDIR XCOPYOUT(ztilde,zinter,lambda0,gammae,dztildedt9) &
     !XDIR XDELETE(mask,t9,rho,y,etae,detaedt9,xext,aext,zext)
+#if defined(XNET_OMP_OL)
+    ! Finish tasks that use routine-local mappings before returning.
+    !$omp taskwait depend(inout:gpu_queue)
+#endif
 
     Return
   End Subroutine eos_screen_vector
@@ -420,6 +428,10 @@ Contains
     !XDIR XEXIT_DATA XASYNC(gpu_queue) &
     !XDIR XCOPYOUT(ratio,dratiodeta) &
     !XDIR XDELETE(mask,eta)
+#if defined(XNET_OMP_OL)
+    ! Finish tasks that use routine-local mappings before returning.
+    !$omp taskwait depend(inout:gpu_queue)
+#endif
 
     Return
   End Subroutine salpeter_ratio_vector
@@ -435,7 +447,7 @@ Contains
     If ( Allocated(ye) ) Then
       !XDIR XEXIT_DATA XASYNC(gpu_queue) &
       !XDIR XDELETE(ye,ytot,abar,zbar,z2bar,zibar,sratio)
-      !XDIR XWAIT(gpu_queue)
+      !XDIR XWAIT_QUEUE(gpu_queue)
     EndIf
     If ( Allocated(ye) ) Deallocate (ye)
     If ( Allocated(ytot) ) Deallocate (ytot)

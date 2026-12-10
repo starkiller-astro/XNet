@@ -402,7 +402,7 @@ Contains
     !XDIR XCOPYOUT(denu) &
     !XDIR XDELETE(enm,enb,enold,en0,delta_en,edot,sqnu) &
     !XDIR XDELETE(its,zone_final_step,lzsolve,lzoutput)
-    !XDIR XWAIT(gpu_queue)
+    !XDIR XWAIT_QUEUE(gpu_queue)
 
     stop_timer = xnet_wtime()
     timer_xnet = timer_xnet + stop_timer

@@ -58,7 +58,7 @@ Contains
     !XDIR XENTER_DATA XASYNC(gpu_queue) &
     !XDIR XCOPYIN(qkffn,phasei,dphaseidt9) &
     !XDIR XCREATE(rffn,dlnrffndt9)
-    !XDIR XWAIT(gpu_queue)
+    !XDIR XWAIT_QUEUE(gpu_queue)
     !XOMP end parallel
     Return
   End Subroutine ffn_workspace_initialize
@@ -350,6 +350,10 @@ Contains
     !XDIR XCOPYOUT(rf,dlnrfdt9) &
     !XDIR XDELETE(lt1) &
     !XDIR XDELETE(mask,t9,ene)
+#if defined(XNET_OMP_OL)
+    ! Finish tasks that use routine-local mappings before returning.
+    !$omp taskwait depend(inout:gpu_queue)
+#endif
 
     Return
   End Subroutine ffn_rate
@@ -461,7 +465,7 @@ Contains
     If ( Allocated(qkffn) ) Then
       !XDIR XEXIT_DATA XASYNC(gpu_queue) &
       !XDIR XDELETE(qkffn,phasei,dphaseidt9,rffn,dlnrffndt9)
-      !XDIR XWAIT(gpu_queue)
+      !XDIR XWAIT_QUEUE(gpu_queue)
     EndIf
     If ( Allocated(qkffn) ) Deallocate (qkffn)
     If ( Allocated(phasei) ) Deallocate (phasei)
@@ -473,7 +477,7 @@ Contains
     If ( Allocated(ffnsum) ) Then
       !XDIR XEXIT_DATA XASYNC(gpu_queue) &
       !XDIR XDELETE(ffnsum,ffnenu,has_logft,ffn_ec,ffn_beta,ffn_qval)
-      !XDIR XWAIT(gpu_queue)
+      !XDIR XWAIT_QUEUE(gpu_queue)
     EndIf
     If ( Allocated(ffn_ec) ) Deallocate (ffn_ec)
     If ( Allocated(ffn_beta) ) Deallocate (ffn_beta)

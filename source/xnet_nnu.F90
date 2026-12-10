@@ -57,7 +57,7 @@ Contains
     !XDIR XENTER_DATA XASYNC(gpu_queue) &
     !XDIR XCOPYIN(ltnu,fluxnu) &
     !XDIR XCREATE(rnnu)
-    !XDIR XWAIT(gpu_queue)
+    !XDIR XWAIT_QUEUE(gpu_queue)
     !XOMP end parallel
     Return
   End Subroutine nnu_rates_initialize
@@ -77,7 +77,7 @@ Contains
     fluxcms = 0.0_dp
     !XDIR XENTER_DATA XASYNC(gpu_queue) &
     !XDIR XCOPYIN(tmevnu,fluxcms)
-    !XDIR XWAIT(gpu_queue)
+    !XDIR XWAIT_QUEUE(gpu_queue)
     !XOMP end parallel
 
     Return
@@ -95,7 +95,7 @@ Contains
     If ( allocated(tmevnu) ) Then
       !XDIR XEXIT_DATA XASYNC(gpu_queue) &
       !XDIR XDELETE(tmevnu,fluxcms)
-      !XDIR XWAIT(gpu_queue)
+      !XDIR XWAIT_QUEUE(gpu_queue)
     EndIf
     If ( allocated(tmevnu) ) Deallocate (tmevnu)
     If ( allocated(fluxcms) ) Deallocate (fluxcms)
@@ -373,6 +373,10 @@ Contains
     !XDIR XEXIT_DATA XASYNC(gpu_queue) &
     !XDIR XCOPYOUT(rate) &
     !XDIR XDELETE(mask,time)
+#if defined(XNET_OMP_OL)
+    ! Finish tasks that use routine-local mappings before returning.
+    !$omp taskwait depend(inout:gpu_queue)
+#endif
 
     Return
   End Subroutine nnu_rate
@@ -388,7 +392,7 @@ Contains
     If ( Allocated(ltnu) ) Then
       !XDIR XEXIT_DATA XASYNC(gpu_queue) &
       !XDIR XDELETE(ltnu,fluxnu,rnnu)
-      !XDIR XWAIT(gpu_queue)
+      !XDIR XWAIT_QUEUE(gpu_queue)
     EndIf
     If ( allocated(ltnu) ) Deallocate (ltnu)
     If ( allocated(fluxnu) ) Deallocate (fluxnu)
@@ -403,7 +407,7 @@ Contains
       !XDIR XEXIT_DATA XASYNC(gpu_queue) &
       !XDIR XDELETE(sigmanu)
     EndIf
-    !XDIR XWAIT(gpu_queue)
+    !XDIR XWAIT_QUEUE(gpu_queue)
     If ( allocated(irl) ) Deallocate (irl)
     If ( allocated(nuspec) ) Deallocate (nuspec)
     If ( allocated(sigmanu) ) Deallocate (sigmanu)

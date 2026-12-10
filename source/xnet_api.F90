@@ -155,7 +155,7 @@ Contains
     ! Reader, allocation, EOS and solver failures can still terminate.
     !-----------------------------------------------------------------------------------------------
     Use reaction_data, Only: network_data_initialize, network_data_finalize
-    Use xnet_controls, Only: controls_initialize, controls_finalize
+    Use xnet_controls, Only: controls_initialize, controls_finalize, gpu_queue
     Use xnet_evolve, Only: evolve_initialize
     Use xnet_gpu, Only: gpu_initialize, gpu_finalize, mydevice
     Use xnet_output, Only: map_output_nuc
@@ -252,6 +252,8 @@ Contains
     EndIf
     Call evolve_initialize(controls%data_dir,api_history_points)
     Call copy_network_data(network)
+    ! Return to the application with the initialization transfers complete.
+    !XDIR XWAIT_QUEUE(gpu_queue)
 
     api_state = api_ready
     ierr = xnet_success
@@ -908,8 +910,9 @@ Contains
     If ( on_device ) Then
       !XDIR XEXIT_DATA XASYNC(gpu_queue) &
       !XDIR XDELETE(loss_work)
-      !XDIR XWAIT(gpu_queue)
     EndIf
+    ! With host arrays, OpenMP offload runs the loops above as deferred host target tasks.
+    !XDIR XWAIT_QUEUE(gpu_queue)
     Deallocate (loss_work)
     Return
   End Subroutine evolve_batch
@@ -1059,7 +1062,7 @@ Contains
         Do izone = 1, nz
           neutrino_loss(izone) = 0.0_dp
         EndDo
-        !XDIR XWAIT(gpu_queue)
+        !XDIR XWAIT_QUEUE(gpu_queue)
       EndIf
       Return
     EndIf
@@ -1169,8 +1172,9 @@ Contains
       !XDIR XHOST(validation)
       !XDIR XEXIT_DATA XASYNC(gpu_queue) &
       !XDIR XDELETE(validation,mass_sum,has_charge)
-      !XDIR XWAIT(gpu_queue)
     EndIf
+    ! With host arrays, OpenMP offload runs the loops above as deferred host target tasks.
+    !XDIR XWAIT_QUEUE(gpu_queue)
 
     Do izone = 1, nz
       If ( validation(izone) == zone_ok .or. validation(izone) == zone_inactive ) Cycle

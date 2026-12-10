@@ -180,6 +180,10 @@ Contains
     !XDIR XEXIT_DATA XASYNC(gpu_queue) &
     !XDIR XCOPYOUT(enb,enm) &
     !XDIR XDELETE(mask,y)
+#if defined(XNET_OMP_OL)
+    ! Finish tasks that use routine-local mappings before returning.
+    !$omp taskwait depend(inout:gpu_queue)
+#endif
 
     Return
   End Subroutine benuc_vector
@@ -281,6 +285,10 @@ Contains
 
     !XDIR XEXIT_DATA XASYNC(gpu_queue) &
     !XDIR XDELETE(mask,t9)
+#if defined(XNET_OMP_OL)
+    ! Finish tasks that use routine-local mappings before returning.
+    !$omp taskwait depend(inout:gpu_queue)
+#endif
 
     Return
   End Subroutine partf
@@ -574,13 +582,13 @@ Contains
     !XDIR XCOPYIN(aa,zz,nn,be,mex,mm,ia,iz,in) &
     !XDIR XCOPYIN(zz2,zz53,zzi,zseq,zseq53,zseqi) &
     !XDIR XCOPYIN(it9i,t9i,g,angm)
-    !XDIR XWAIT(gpu_queue)
+    !XDIR XWAIT_QUEUE(gpu_queue)
 
     !XOMP parallel default(shared)
     Allocate (gg(0:ny,nzbatchmx),dlngdt9(0:ny,nzbatchmx))
     !XDIR XENTER_DATA XASYNC(gpu_queue) &
     !XDIR XCREATE(gg,dlngdt9)
-    !XDIR XWAIT(gpu_queue)
+    !XDIR XWAIT_QUEUE(gpu_queue)
     !XOMP end parallel
 
 
@@ -684,7 +692,7 @@ Contains
     If ( Allocated(gg) ) Then
       !XDIR XEXIT_DATA XASYNC(gpu_queue) &
       !XDIR XDELETE(gg,dlngdt9)
-      !XDIR XWAIT(gpu_queue)
+      !XDIR XWAIT_QUEUE(gpu_queue)
       Deallocate (gg,dlngdt9)
     EndIf
     !XOMP end parallel
@@ -693,7 +701,7 @@ Contains
       !XDIR XEXIT_DATA XASYNC(gpu_queue) &
       !XDIR XDELETE(aa,zz,nn,be,mex,mm,ia,iz,in) &
       !XDIR XDELETE(zz2,zz53,zzi,zseq,zseq53,zseqi,it9i,t9i,g,angm)
-      !XDIR XWAIT(gpu_queue)
+      !XDIR XWAIT_QUEUE(gpu_queue)
     EndIf
     If ( Allocated(nname) ) Deallocate (nname)
     If ( Allocated(aa) ) Deallocate (aa)
@@ -1116,7 +1124,7 @@ Contains
     !XDIR XENTER_DATA XASYNC(gpu_queue) &
     !XDIR XCREATE(b1,b2,b3,b4,csect1,csect2,csect3,csect4) &
     !XDIR XCREATE(dcsect1dt9,dcsect2dt9,dcsect3dt9,dcsect4dt9)
-    !XDIR XWAIT(gpu_queue)
+    !XDIR XWAIT_QUEUE(gpu_queue)
     !XOMP end parallel
 
     !XDIR XENTER_DATA XASYNC(gpu_queue) &
@@ -1127,7 +1135,7 @@ Contains
     !XDIR XCOPYIN(ffnsum,ffnenu) &
     !XDIR XCOPYIN(has_logft,ffn_ec,ffn_beta,ffn_qval) &
     !XDIR XCOPYIN(sigmanu)
-    !XDIR XWAIT(gpu_queue)
+    !XDIR XWAIT_QUEUE(gpu_queue)
 
     Return
   End Subroutine reaction_data_initialize
@@ -1193,6 +1201,10 @@ Contains
       !XDIR XEXIT_DATA XASYNC(gpu_queue) &
       !XDIR XCOPYOUT(sqnu) &
       !XDIR XDELETE(mask,y)
+#if defined(XNET_OMP_OL)
+      ! Finish tasks that use routine-local mappings before returning.
+      !$omp taskwait depend(inout:gpu_queue)
+#endif
 
     EndIf
 
@@ -1209,7 +1221,7 @@ Contains
     If ( Allocated(b1) ) Then
       !XDIR XEXIT_DATA XASYNC(gpu_queue) &
       !XDIR XDELETE(b1,b2,b3,b4,csect1,csect2,csect3,csect4,dcsect1dt9,dcsect2dt9,dcsect3dt9,dcsect4dt9)
-      !XDIR XWAIT(gpu_queue)
+      !XDIR XWAIT_QUEUE(gpu_queue)
     EndIf
     If ( Allocated(b1) ) Deallocate (b1)
     If ( Allocated(b2) ) Deallocate (b2)
@@ -1231,7 +1243,7 @@ Contains
       !XDIR XDELETE(iwk1,iwk2,iwk3,iwk4,irev1,irev2,irev3,irev4) &
       !XDIR XDELETE(mu1,mu2,mu3,mu4,a1,a2,a3,a4,n1i,n2i,n3i,n4i) &
       !XDIR XDELETE(n10,n11,n20,n21,n22,n30,n31,n32,n33,n40,n41,n42,n43,n44)
-      !XDIR XWAIT(gpu_queue)
+      !XDIR XWAIT_QUEUE(gpu_queue)
     EndIf
     If ( Allocated(n1i) ) Deallocate (n1i)
     If ( Allocated(n2i) ) Deallocate (n2i)

@@ -113,7 +113,7 @@ Contains
       !XDIR XENTER_DATA XASYNC(gpu_queue) &
       !XDIR XCOPYIN(iz21,iz22,iz31,iz32,iz33,iz41,iz42,iz43,iz44) &
       !XDIR XCOPYIN(iz2c,iz3c,iz4c,zeta2w,zeta3w,zeta4w,zeta2i,zeta3i,zeta4i)
-      !XDIR XWAIT(gpu_queue)
+      !XDIR XWAIT_QUEUE(gpu_queue)
     EndIf
 
     !XOMP parallel default(shared)
@@ -419,6 +419,10 @@ Contains
 
     !XDIR XEXIT_DATA XASYNC(gpu_queue) &
     !XDIR XDELETE(mask)
+#if defined(XNET_OMP_OL)
+    ! Finish tasks that use routine-local mappings before returning.
+    !$omp taskwait depend(inout:gpu_queue)
+#endif
 
     stop_timer = xnet_wtime()
     timer_scrn = timer_scrn + stop_timer
@@ -504,7 +508,7 @@ Contains
       !XDIR XEXIT_DATA XASYNC(gpu_queue) &
       !XDIR XDELETE(h1,h2,h3,h4,dh1dt9,dh2dt9,dh3dt9,dh4dt9)
     EndIf
-    !XDIR XWAIT(gpu_queue)
+    !XDIR XWAIT_QUEUE(gpu_queue)
     If ( Allocated(h1) ) Deallocate (h1)
     If ( Allocated(h2) ) Deallocate (h2)
     If ( Allocated(h3) ) Deallocate (h3)
@@ -524,7 +528,7 @@ Contains
       !XDIR XEXIT_DATA XASYNC(gpu_queue) &
       !XDIR XDELETE(iz21,iz22,iz31,iz32,iz33,iz41,iz42,iz43,iz44) &
       !XDIR XDELETE(iz2c,iz3c,iz4c,zeta2w,zeta3w,zeta4w,zeta2i,zeta3i,zeta4i)
-      !XDIR XWAIT(gpu_queue)
+      !XDIR XWAIT_QUEUE(gpu_queue)
     EndIf
     If ( Allocated(z21) ) Deallocate (z21)
     If ( Allocated(z22) ) Deallocate (z22)

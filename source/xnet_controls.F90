@@ -417,7 +417,7 @@ Contains
 
     !XDIR XENTER_DATA XASYNC(gpu_queue) &
     !XDIR XCREATE(lzactive,iweak,kmon,ktot)
-    !XDIR XWAIT(gpu_queue)
+    !XDIR XWAIT_QUEUE(gpu_queue)
     !XOMP end parallel
 
     Return
@@ -465,7 +465,7 @@ Contains
     If ( allocated(lzactive) ) Then
       !XDIR XEXIT_DATA XASYNC(gpu_queue) &
       !XDIR XDELETE(lzactive,iweak,kmon,ktot)
-      !XDIR XWAIT(gpu_queue)
+      !XDIR XWAIT_QUEUE(gpu_queue)
     EndIf
     If ( allocated(zone_id) )     Deallocate (zone_id)
     If ( allocated(iweak) )       Deallocate (iweak)
