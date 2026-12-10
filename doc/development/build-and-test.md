@@ -59,7 +59,14 @@ or effective flags fails; clean that directory or choose another one. The
 conventional POSIX record supports ordinary flag text but rejects effective
 flags containing a single quote or line break. Do not run two top-level Make
 processes in one build directory, and do not clean a directory while another
-invocation uses it. Different build directories may build concurrently.
+invocation uses it. Different build directories generally allow concurrent
+builds. For Cray Fortran with `OPENMP_OL_MODE=ON`, run top-level builds
+sequentially within one checkout or use separate source checkouts and build
+directories for concurrent builds. Cray Fortran 21.0.4 writes accelerator
+intermediates such as `xnet_fd_1.acc.o` in the Make invocation's working
+directory. On Frontier, concurrent compiles with the same source basename
+failed during offload bundling or succeeded with the other compile's device
+code. [Frontier investigation](https://github.com/jaharris87/XNet/issues/303#issuecomment-7531826639)
 
 ## Tracked defaults
 
