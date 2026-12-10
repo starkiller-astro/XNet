@@ -159,7 +159,9 @@ def test_neutrino_flavors_and_worker_reuse(tmp_path, xnet_executable, xnet_timeo
     isolated = [[(0, " ".join(str(f if i == j else 0) for j, f in enumerate(FLUX))
                   + " 4 5 8 10")] for i in range(4)]
     histories = [[(0, SPECTRUM), (0.003, SPECTRUM)], [(0, "")], *isolated,
-                 [(0, "0 0 0 0 0 -4 NaN Inf")]]
+                 [(0, "0 0 0 0 0 -4 NaN Inf")],
+                 [(0, "0 0 0 0 +nAn -NaN +iNF -InFiNiTy")],
+                 [(0, f"{ELECTRON_ONLY} NaN")]]
     result = run_case(tmp_path / "run", xnet_executable, xnet_timeout, histories, reuse_lane=True)
     rates = read_rates(tmp_path / "run", result)
     assert set(rates) == set(range(1, len(histories) + 1))
@@ -168,6 +170,8 @@ def test_neutrino_flavors_and_worker_reuse(tmp_path, xnet_executable, xnet_timeo
     for i in range(4):
         check_rates(rates[i+3], tuple(f if i == j else 0 for j, f in enumerate(FLUX)), TEMPERATURE)
     check_rates(rates[7], ZERO, ZERO)
+    check_rates(rates[8], ZERO, ZERO)
+    check_rates(rates[9], (FLUX[0], 0, 0, 0), (TEMPERATURE[0], 0, 0, 0))
 
 
 @pytest.mark.parametrize("enabled,weak", [(0, 1), (1, 0)])
@@ -207,7 +211,9 @@ def test_neutrino_history_interpolation(tmp_path, xnet_executable, xnet_timeout,
     ("1e40 0 0 0 -4", "temperature", 1),
     ("1e40 0 0 0 NaN", "temperature", 1),
     ("1e40 0 0 0 Inf", "temperature", 1),
+    ("1e40 0 0 0 -InFiNiTy", "temperature", 1),
     ("1e40 0 0 0 bad", "temperature", 1),
+    ("0 0 0 0 NaN-invalid", "temperature", 1),
     ("0 2e40 0 0 4 4.0D+", "temperature", 2),
     ("1e40 0 0 0 /", "temperature", 1),
     ("-1", "flux", 1),

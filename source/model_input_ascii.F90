@@ -37,7 +37,7 @@ Contains
     Use xnet_controls, Only: idiag, ineutrino, lun_diag, lun_th, nzone, szbatch, nzbatchmx, lzactive
     Use xnet_nnu, Only: nnuspec, fluxcms, tmevnu
     Use xnet_types, Only: dp
-    Use xnet_util, Only: replace_tabs, readnext, xnet_terminate
+    Use xnet_util, Only: replace_tabs, readnext, string_lc, xnet_terminate
     Implicit None
 
     ! Input arguments
@@ -52,8 +52,8 @@ Contains
 
     ! Local variables
     Integer, Parameter :: max_line_length = 1024
-    Character(max_line_length) :: line
-    Integer :: pos, i, n, izb, izone, field_status
+    Character(max_line_length) :: line, temperature_token
+    Integer :: pos, i, n, izb, izone, field_status, field_start
     Logical :: invalid_flux
     Logical, Pointer :: mask(:)
 
@@ -117,8 +117,20 @@ Contains
           EndDo
           Do i = 1, nnuspec
             If ( pos == 0 ) Exit
+            field_start = pos
             Call readnext(line,pos,tmevnu(n,i,izb),status=field_status)
-            If ( field_status /= 0 ) Call invalid_neutrino_field('temperature',i)
+            If ( field_status /= 0 ) Then
+              ! Some Fortran runtimes reject NaN and Inf in a real read. Use the same zero
+              ! sentinel as for parsed nonfinite temperatures, then validate it against the flux.
+              temperature_token = adjustl(line(field_start:pos-1))
+              Call string_lc(temperature_token)
+              Select Case ( temperature_token )
+              Case ('nan', '+nan', '-nan', 'inf', '+inf', '-inf', 'infinity', '+infinity', '-infinity')
+                tmevnu(n,i,izb) = 0.0_dp
+              Case Default
+                Call invalid_neutrino_field('temperature',i)
+              End Select
+            EndIf
           EndDo
 
           Do i = 1, nnuspec
