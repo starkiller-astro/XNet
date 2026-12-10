@@ -90,6 +90,22 @@ is current for v9.0.1.
   each `net_diag` file are now a complete, re-readable `&xnet_controls`
   block instead of v8's `control` layout.
 
+## Changes after v9.0.1
+
+- **MPI library builds**
+  ([#256](https://github.com/jaharris87/XNet/issues/256)). CPU and GPU
+  `make libxnet` accept `MPI_MODE=ON`. Rank 0 then checks, optionally preprocesses and
+  reads the network and Starkiller EOS table and broadcasts them, so other
+  ranks no longer open these files. `xnet_initialize` and `xnet_finalize`
+  become collective over `MPI_COMM_WORLD` and must be called on every rank
+  together; the application initializes and finalizes MPI, and XNet leaves it
+  initialized. Burns and NSE queries remain rank-local. Callers that run
+  rank-0 preprocessing between barriers must call initialization on every
+  rank instead. In GPU builds each rank selects its own device, and a GPU
+  setup failure on one rank fails initialization on every rank; see
+  [MPI builds](library-api.md#mpi-builds). `MPI_MODE=OFF` libraries are
+  unchanged.
+
 ## Coupling an application
 
 Build the library with `make -j libxnet` and compile and link against the
@@ -184,12 +200,14 @@ requirement.
 
 ## Known limits
 
-- The library supports `MPI_MODE=OFF` and one initialized network per
-  process. CPU library builds use the dense, MA48 or oneMKL PARDISO solver
-  (added in v9.0.1, [#257](https://github.com/jaharris87/XNet/issues/257));
-  GPU library builds use the dense solver. It does not support incident-neutrino
-  histories. Concurrent GPU host calls and general multi-GPU use are
-  neither supported nor checked.
+- The library supports one initialized network per process. CPU library
+  builds use the dense, MA48 or oneMKL PARDISO solver (added in v9.0.1,
+  [#257](https://github.com/jaharris87/XNet/issues/257)), with `MPI_MODE=OFF`
+  or, after v9.0.1, `MPI_MODE=ON`
+  ([#256](https://github.com/jaharris87/XNet/issues/256)); GPU library builds
+  use the dense solver, with `MPI_MODE=OFF` or, after v9.0.1, `MPI_MODE=ON`.
+  It does not support incident-neutrino histories. Concurrent GPU host calls
+  and more than one device per process are neither supported nor checked.
 - OpenMP-target GPU builds require `OPENMP_MODE=OFF`, also for standalone
   programs.
 - The shared COMMON-block `EOS=HELMHOLTZ` provider requires

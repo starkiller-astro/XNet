@@ -139,6 +139,34 @@ $(BUILD_DIR)/failure_consumer: $(BUILD_DIR)/failure_consumer.o $(BUILD_DIR)/cons
 $(BUILD_DIR)/gpu_consumer: $(BUILD_DIR)/gpu_consumer.o $(BUILD_DIR)/consumer_fixture.o $(XNET_ARCHIVE)
 	$(XNET_LDR) $(XNET_LDFLAGS) $(GPU_HOST_OPENMP_FLAGS) -o '$@' $(filter %.o,$^) $(XNET_ARCHIVE) $(XNET_LIBS)
 
+# The MPI caller initializes and finalizes MPI itself. An MPI_MODE=ON library
+# exports its MPI wrapper as XNET_FC; build an MPI_MODE=OFF reference caller
+# with MPI_FC=mpifort and pass it as MPI_REFERENCE to compare results.
+MPI_FC ?= $(XNET_FC)
+MPIEXEC ?= mpirun
+MPIEXEC_FLAGS ?=
+MPI_RANKS ?= 1 2 4
+MPI_REFERENCE ?=
+XNET_MPI_MODE := $(shell sed -n 's/^MPI_MODE=//p' '$(dir $(XNET_CONFIG))config.txt')
+.PHONY: mpi-test
+ifeq ($(XNET_MPI_MODE),ON)
+mpi-test: $(BUILD_DIR)/mpi_consumer
+	python3 -B run_mpi_tests.py --executable '$<' --work-dir '$(BUILD_DIR)/mpi-runs' \
+	  --ranks '$(MPI_RANKS)' --mpiexec '$(MPIEXEC)' --mpiexec-flags='$(MPIEXEC_FLAGS)' \
+	  $(if $(MPI_REFERENCE),--reference-executable '$(MPI_REFERENCE)') \
+	  $(if $(findstring -DXNET_GPU,$(XNET_CPPFLAGS)),--gpu)
+else
+# Check before compiling: an MPI_MODE=OFF XNET_FC is usually not an MPI wrapper.
+mpi-test:
+	@echo 'mpi-test requires an MPI_MODE=ON library' >&2; exit 2
+endif
+
+$(BUILD_DIR)/mpi_consumer.o: mpi_consumer.F90 $(BUILD_DIR)/consumer_fixture.o $(XNET_CONFIG)
+	$(MPI_FC) $(XNET_FFLAGS) $(XNET_MODFLAGS) -I$(BUILD_DIR) -c '$<' -o '$@'
+
+$(BUILD_DIR)/mpi_consumer: $(BUILD_DIR)/mpi_consumer.o $(BUILD_DIR)/consumer_fixture.o $(XNET_ARCHIVE)
+	$(MPI_FC) $(XNET_LDFLAGS) -o '$@' $(filter %.o,$^) $(XNET_ARCHIVE) $(XNET_LIBS)
+
 # The simulated resource calls never enter the normal caller module directory.
 $(BUILD_DIR)/cleanup:
 	mkdir -p '$@'

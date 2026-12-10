@@ -264,23 +264,42 @@ def check_library_selection(
 ) -> None:
     # The API belongs to the library, including when both products share a
     # build directory. Standalone configurations must not compile API stubs.
+    hipfort = work / "api-selection-hipfort"
+    # Make checks this directory before selecting HIP sources; no HIPFort
+    # modules are used by these dry runs.
+    (hipfort / "include" / "hipfort" / "amdgcn").mkdir(parents=True)
+    cuda = ("PE_ENV=NVIDIA", "GPU_MODE=ON", "GPU_BACKEND=CUDA", "GPU_LAPACK_VER=CUBLAS",
+            "OPENACC_MODE=ON", "OPENMP_OL_MODE=OFF", "OPENMP_MODE=OFF")
+    hip = ("PE_ENV=CCE", "GPU_MODE=ON", "GPU_BACKEND=HIP", "GPU_LAPACK_VER=ROCM",
+           "OPENACC_MODE=OFF", "OPENMP_OL_MODE=ON", "OPENMP_MODE=OFF",
+           f"HIPFORT_DIR={hipfort}", f"ROCM_DIR={work / 'api-selection-rocm'}")
     unsupported = (
-        ("MPI_MODE=ON",),
         ("GPU_MODE=ON", "GPU_BACKEND=CUDA", "GPU_LAPACK_VER=CUBLAS",
          "OPENACC_MODE=ON", "OPENMP_MODE=ON"),
+        (*cuda, "OPENMP_MODE=ON", "MPI_MODE=ON"),
         ("GPU_MODE=ON", "GPU_BACKEND=CUDA", "GPU_LAPACK_VER=MAGMA",
          "OPENACC_MODE=ON"),
-        ("MATRIX_SOLVER=MA48", f"MA48_DIR={ma48_dir}", "MPI_MODE=ON"),
+        ("GPU_MODE=ON", "GPU_BACKEND=CUDA", "GPU_LAPACK_VER=MAGMA",
+         "OPENACC_MODE=ON", "MPI_MODE=ON"),
     )
-    # CPU libraries accept the dense, MA48 and oneMKL PARDISO solvers. A
-    # PARDISO archive does not need LAPACK_VER=MKL (the application links oneMKL).
+    # CPU libraries accept the dense, MA48 and oneMKL PARDISO solvers and GPU
+    # libraries the dense solver, with or without MPI. A PARDISO archive does
+    # not need LAPACK_VER=MKL (the application links oneMKL).
     supported = (
         (),
         ("OPENMP_MODE=ON",),
+        ("MPI_MODE=ON",),
+        ("MPI_MODE=ON", "OPENMP_MODE=ON"),
+        ("MATRIX_SOLVER=MA48", f"MA48_DIR={ma48_dir}", "MPI_MODE=ON"),
         ("MATRIX_SOLVER=MA48", f"MA48_DIR={ma48_dir}"),
         ("MATRIX_SOLVER=MA48", f"MA48_DIR={ma48_dir}", "OPENMP_MODE=ON"),
         ("MATRIX_SOLVER=PARDISO_MKL", "LAPACK_VER=MKL", "MKL_LIBS=-lmkl_rt"),
         ("MATRIX_SOLVER=PARDISO_MKL", "LAPACK_VER=LIBSCI", "OPENMP_MODE=ON"),
+        ("MATRIX_SOLVER=PARDISO_MKL", "LAPACK_VER=MKL", "MKL_LIBS=-lmkl_rt", "MPI_MODE=ON"),
+        cuda,
+        (*cuda, "MPI_MODE=ON"),
+        hip,
+        (*hip, "MPI_MODE=ON"),
     )
     for index, options in enumerate((*supported, *unsupported)):
         build = work / f"api-selection-{index}"
@@ -300,7 +319,7 @@ def check_library_selection(
             archive.write_bytes(b"old unsupported archive\n")
             for target in ("libxnet", str(archive)):
                 require_failure(make(*common, target, environment=environment),
-                                "libxnet requires MPI_MODE=OFF and MATRIX_SOLVER=dense, MA48 or PARDISO_MKL")
+                                "libxnet requires MATRIX_SOLVER=dense, MA48 or PARDISO_MKL")
             assert not (build / "obj" / "source" / "xnet_api.o").exists()
         else:
             library = make(*common, "-n", "libxnet", environment=environment)
@@ -308,6 +327,8 @@ def check_library_selection(
             assert "xnet_api.F90" in library.stdout, library.stdout
             solver = next((o.split("=", 1)[1] for o in options if o.startswith("MATRIX_SOLVER=")), "dense")
             assert f"xnet_jacobian_{solver}.F90" in library.stdout, library.stdout
+            parallel = "xnet_parallel.F90" if "MPI_MODE=ON" in options else "xnet_parallel_stubs.F90"
+            assert parallel in library.stdout, (options, library.stdout)
 
 
 def main() -> int:

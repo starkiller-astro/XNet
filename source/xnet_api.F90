@@ -12,6 +12,10 @@
 !   to nzbatchmx zones. Initialization and finalization must occur outside OpenMP parallel regions.
 ! - GPU (GPU_MODE=ON, OPENMP_MODE=OFF): Host API calls are serialized; the application may supply
 !   borrowed streams/handles via xnet_gpu_t and evolve device-resident arrays via data_on_device.
+! - MPI (MPI_MODE=ON): The application owns MPI. Initialization and finalization are collective
+!   over MPI_COMM_WORLD; rank 0 preprocesses and reads the network and broadcasts it, and the
+!   rank-local GPU setup and device checks are combined so every rank returns the same status.
+!   Burns and NSE queries are rank-local and make no MPI calls.
 !
 ! Public entry points appear first; private setup, batch execution, validation, output and timing
 ! helpers follow. Application examples and the full argument reference are in
@@ -144,6 +148,8 @@ Contains
     !
     ! Set control defaults before overrides and set the number of threads before initialization.
     ! Call outside application OpenMP regions. Controls are copied; later edits do not reconfigure XNet.
+    ! With MPI_MODE=ON, every rank of MPI_COMM_WORLD calls this together, after the application
+    ! initializes MPI, with the same controls; iprocess on rank 0 decides whether to preprocess.
     ! A failed GPU rollback may require xnet_finalize before another initialization attempt.
     ! Supplied GPU handles remain caller-owned.
     ! Reader, allocation, EOS and solver failures can still terminate.
@@ -153,6 +159,7 @@ Contains
     Use xnet_evolve, Only: evolve_initialize
     Use xnet_gpu, Only: gpu_initialize, gpu_finalize, mydevice
     Use xnet_output, Only: map_output_nuc
+    Use xnet_parallel, Only: parallel_initialize, parallel_finalize
     Implicit None
 
     ! Required arguments
@@ -166,16 +173,23 @@ Contains
 
     ! Local variables
     Type(xnet_gpu_t) :: gpu
-    Integer :: cleanup_status
+    Integer :: gpu_status, cleanup_status
     Character(512) :: cleanup_message
 
     ! Initialize outputs and check lifecycle state
     Call check_initializable(controls,present(gpu_context),ierr,message)
     If ( ierr /= xnet_success ) Return
 
+    ! Duplicate MPI_COMM_WORLD for the collective reads; failed initialization releases it.
+    ! The application keeps MPI initialized until after xnet_finalize.
+    Call parallel_initialize()
+
     ! Prepare data files before allocating resources; preprocessing may write data_dir.
     Call prepare_data_files(controls,ierr,message)
-    If ( ierr /= xnet_success ) Return
+    If ( ierr /= xnet_success ) Then
+      Call parallel_finalize(do_finalize_MPI=.false.)
+      Return
+    EndIf
 
     ! Initialize thread IDs and diagnostic units; record the actual OpenMP team size.
     Call thread_state_initialize
@@ -186,9 +200,23 @@ Contains
     gpu = xnet_gpu_t()
     If ( present(gpu_context) ) gpu = gpu_context
     Call gpu_initialize(gpu,ierr,message)
+    gpu_status = ierr
+
+    ! GPU setup can fail on one rank only; every rank continues or rolls back together.
+    Call combine_status(ierr,message)
     If ( ierr /= xnet_success ) Then
-      ! Failed initialization may still own resources whose rollback must be retried.
-      If ( mydevice >= 0 ) api_state = api_cleanup_pending
+      If ( gpu_status == xnet_success ) Then
+        ! This rank succeeded; release its resources because another rank failed.
+        Call gpu_finalize(cleanup_status,cleanup_message)
+        If ( cleanup_status /= xnet_success ) Then
+          api_state = api_cleanup_pending
+          message = trim(message)//'; '//trim(cleanup_message)
+        EndIf
+      ElseIf ( mydevice >= 0 ) Then
+        ! Failed initialization may still own resources whose rollback must be retried.
+        api_state = api_cleanup_pending
+      EndIf
+      Call parallel_finalize(do_finalize_MPI=.false.)
       Return
     EndIf
 
@@ -201,6 +229,7 @@ Contains
         api_state = api_cleanup_pending
         message = trim(message)//'; '//trim(cleanup_message)
       EndIf
+      Call parallel_finalize(do_finalize_MPI=.false.)
       Return
     EndIf
 
@@ -218,6 +247,7 @@ Contains
         api_state = api_cleanup_pending
         message = trim(message)//'; '//trim(cleanup_message)
       EndIf
+      Call parallel_finalize(do_finalize_MPI=.false.)
       Return
     EndIf
     Call evolve_initialize(controls%data_dir,api_history_points)
@@ -432,11 +462,14 @@ Contains
     ! Release mappings before CPU allocations. Copied network metadata remains with the application.
     ! Call outside application parallel regions, with no work in flight and the initialized team.
     ! After successful cleanup, repeated calls succeed without repeating teardown.
+    ! With MPI_MODE=ON, every rank calls this together; XNet frees its communicator and leaves
+    ! MPI initialized for the application. A GPU cleanup failure and its retry are rank-local.
     !-----------------------------------------------------------------------------------------------
     Use reaction_data, Only: network_data_finalize
     Use xnet_controls, Only: controls_finalize
     Use xnet_evolve, Only: evolve_finalize
     Use xnet_gpu, Only: gpu_check_device, gpu_finalize
+    Use xnet_parallel, Only: parallel_finalize
     Implicit None
 
     ! Output arguments
@@ -448,14 +481,18 @@ Contains
     If ( api_state == api_uninitialized ) Return
 
     Call check_finalize_team(ierr,message)
+    If ( api_state == api_ready ) Then
+      ! Every rank releases the network and communicator together, or none does.
+      If ( ierr == xnet_success ) Call gpu_check_device(ierr,message)
+      Call combine_status(ierr,message)
+    EndIf
     If ( ierr /= xnet_success ) Return
 
     If ( api_state == api_ready ) Then
-      Call gpu_check_device(ierr,message)
-      If ( ierr /= xnet_success ) Return
       Call evolve_finalize
       Call network_data_finalize
       Call controls_finalize
+      Call parallel_finalize(do_finalize_MPI=.false.)
       api_state = api_cleanup_pending
     EndIf
 
@@ -530,10 +567,14 @@ Contains
 
   Subroutine prepare_data_files(controls,ierr,message)
     !-----------------------------------------------------------------------------------------------
-    ! Optionally preprocess nuclear data, then check the files needed for network initialization.
+    ! On the I/O rank, optionally preprocess nuclear data, then check the files needed for network
+    ! initialization. Broadcasting the status also holds the other MPI ranks until preprocessing
+    ! is finished, and every rank returns the same status and message.
+    ! The broadcast uses a fixed-length buffer, since callers may declare message with different lengths.
     ! Preprocessing writes data_dir; the host must arrange exclusive access to that directory.
     !-----------------------------------------------------------------------------------------------
     Use xnet_controls, Only: lun_stdout
+    Use xnet_parallel, Only: parallel_bcast, parallel_IOProcessor
     Use xnet_preprocess, Only: net_preprocess
     Implicit None
     Type(xnet_controls_t), Intent(in) :: controls
@@ -542,13 +583,21 @@ Contains
     Character(10), Parameter :: ascii_files(3) = [Character(10) :: 'sunet', 'netwinv', 'netsu']
     Character(10), Parameter :: required_files(5) = &
       & [Character(10) :: 'sunet', 'netwinv', 'nets3', 'nets4', 'match_data']
+    Character(512) :: buffer
 
-    If ( controls%iprocess > 0 ) Then
-      Call check_network_files(controls%data_dir,ascii_files,ierr,message)
-      If ( ierr /= xnet_success ) Return
-      Call net_preprocess(lun_stdout,controls%data_dir,controls%data_dir,show_progress=controls%idiag >= 0)
+    ierr = xnet_success
+    buffer = ' '
+    If ( parallel_IOProcessor() ) Then
+      If ( controls%iprocess > 0 ) Then
+        Call check_network_files(controls%data_dir,ascii_files,ierr,buffer)
+        If ( ierr == xnet_success ) &
+          & Call net_preprocess(lun_stdout,controls%data_dir,controls%data_dir,show_progress=controls%idiag >= 0)
+      EndIf
+      If ( ierr == xnet_success ) Call check_network_files(controls%data_dir,required_files,ierr,buffer)
     EndIf
-    Call check_network_files(controls%data_dir,required_files,ierr,message)
+    Call parallel_bcast(ierr)
+    Call parallel_bcast(buffer)
+    message = buffer
     Return
   End Subroutine prepare_data_files
 
@@ -589,6 +638,35 @@ Contains
 
     Return
   End Subroutine check_network_files
+
+  Subroutine combine_status(ierr,message)
+    !-----------------------------------------------------------------------------------------------
+    ! Give every MPI rank the largest status over all ranks, so all ranks take the same branch.
+    ! A rank whose own status was success names the lowest failing rank in its message.
+    ! Without MPI the status and message are unchanged. The text is written to a local buffer,
+    ! so a short caller message is truncated instead of causing a write error.
+    !-----------------------------------------------------------------------------------------------
+    Use xnet_parallel, Only: parallel_reduce, parallel_myproc, parallel_nprocs, MPI_MAX, MPI_MIN
+    Implicit None
+    Integer, Intent(inout) :: ierr
+    Character(*), Intent(inout) :: message
+    Integer :: worst, rank, failed_rank
+    Character(512) :: buffer
+
+    Call parallel_reduce(worst,ierr,MPI_MAX)
+    If ( worst == xnet_success ) Return
+
+    ! Every rank reaches this second reduction because worst is the same on all ranks.
+    rank = parallel_nprocs()
+    If ( ierr /= xnet_success ) rank = parallel_myproc()
+    Call parallel_reduce(failed_rank,rank,MPI_MIN)
+    If ( ierr == xnet_success ) Then
+      Write(buffer,'(a,i0)') 'XNet call failed on MPI rank ',failed_rank
+      message = buffer
+    EndIf
+    ierr = worst
+    Return
+  End Subroutine combine_status
 
   Subroutine thread_state_initialize
     !-----------------------------------------------------------------------------------------------
