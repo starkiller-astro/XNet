@@ -11,6 +11,7 @@ controls%szone = 1       ! Starting zone
 controls%nzone = 1       ! Number of zones
 controls%iweak0 = 1      ! Include strong and weak reactions
 controls%iscrn = 1       ! Include screening
+controls%icoulomb = 1    ! Include EOS Coulomb corrections
 controls%iprocess = 0    ! Use already processed nuclear data
 
 ! Zone Batching Controls

@@ -40,6 +40,11 @@ Program api_consumer
   controls%nzbatchmx = lanes
   controls%isolv = isolv
   controls%iheat = iheat
+  Call get_environment_variable('XNET_TEST_ICOULOMB',arg)
+  If ( len_trim(arg) > 0 ) Then
+    Read(arg,*,iostat=ierr) controls%icoulomb
+    Call check(ierr == 0,'invalid XNET_TEST_ICOULOMB value')
+  EndIf
   controls%t9nse = 11.0_dp
   controls%idiag = -2
   If ( isolv == 3 ) Then

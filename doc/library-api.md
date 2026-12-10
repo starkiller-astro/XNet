@@ -722,6 +722,7 @@ These fields behave differently from standalone runs:
 | `t9nse` | Unused: burns never replace the supplied composition by NSE. Call `xnet_nse_composition` instead. |
 | `ineutrino` | Must be 0; otherwise `xnet_initialize` returns `xnet_unsupported`. Weak-reaction `neutrino_loss` is still returned. |
 | `iheat` | `>0` evolves temperature; otherwise the caller's temperature is returned unchanged. |
+| `icoulomb` | Defaults to `1`. Positive values include EOS Coulomb corrections and non-positive values omit them. This affects `cv` used for self-heating. Electron degeneracy, its temperature derivative, and the screening control `iscrn` are independent of this flag. `EOS=HELMHOLTZ` rejects non-positive values at initialization. |
 | `idiag` | Diagnostics go to standard output; there is no `net_diag` file. |
 | `itsout`, `bin_file_base`, `ev_file_base` | Write [per-call histories](#per-call-histories). |
 | `output_nuclei` | Mapped at initialization even when `itsout=0`. A name missing from the network rejects initialization with `xnet_invalid` before evolution setup. |
@@ -931,6 +932,17 @@ later `y` arrays follow that order. The module may copy this metadata for its
 own species map but must not keep references to XNet arrays or use XNet's
 mutable work arrays. The arguments are plain arrays and scalars; the
 implementation may use the application's own EOS types internally.
+
+To honor the EOS Coulomb setting, add `Use xnet_controls, Only: icoulomb` in
+the provider's initialize routine. XNet has already applied the control at
+that point. Apply positive values to include all of the provider's EOS
+Coulomb terms and non-positive values to omit them. Preserve the returned
+electron degeneracy and its temperature derivative in both modes. For GPU
+evaluations, the provider makes the setting available on the device. The
+bundled Starkiller provider shows this initialization and device setup.
+Existing providers keep their prior behavior until they adopt the setting.
+A replacement Starkiller EOS at `STARKILLER_HELMHOLTZ_PATH` must accept the
+optional logical `include_coulomb` argument to `actual_eos_init`.
 
 Evaluation receives temperature in K, density in g/cm^3, Ye, the number
 averages Abar and Zbar (including the auxiliary reservoir), the raw

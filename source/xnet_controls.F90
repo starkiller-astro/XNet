@@ -102,6 +102,8 @@ Module xnet_controls
     Character(80) :: data_dir = ' '               ! Directory containing prepared/raw network files
     Character(80), Allocatable :: inab_files(:)   ! Standalone initial-abundance filenames
     Character(80), Allocatable :: thermo_files(:) ! Standalone thermodynamic-trajectory filenames
+
+    Integer :: icoulomb = 1           ! EOS Coulomb correction: >0 enabled, <=0 disabled
   End Type xnet_controls_t
 
   ! When adding a control, update controls.defaults, validation, runtime application,
@@ -126,6 +128,7 @@ Module xnet_controls
   Integer              :: iweak0       ! Baseline weak-reaction control flag
   Integer, Allocatable :: iweak(:)     ! Per-zone active weak-reaction flag (nzbatchmx)
   Integer              :: iscrn        ! Plasma screening control flag
+  Integer, Protected   :: icoulomb = 1 ! EOS Coulomb correction flag set at initialization
   Integer              :: iprocess     ! Runtime network preprocessing flag
   Real(dp)             :: t9min = 0.01_dp ! Temperature [GK] below which strong reactions are disabled
 
@@ -261,6 +264,10 @@ Contains
       message = 'szone must select an existing zone'
     ElseIf ( controls%isolv /= 1 .and. controls%isolv /= 3 ) Then
       message = 'isolv must be 1 (BE) or 3 (BDF)'
+#ifdef XNET_EOS_HELMHOLTZ
+    ElseIf ( controls%icoulomb <= 0 ) Then
+      message = 'EOS=HELMHOLTZ does not support icoulomb <= 0'
+#endif
     ElseIf ( controls%ijac < 1 ) Then
       message = 'ijac must be positive'
     ElseIf ( controls%nzbatchmx < 1 .or. controls%kitmx < 1 .or. controls%kstmx < 1 ) Then
@@ -386,6 +393,7 @@ Contains
     ymin          = controls%ymin
     tdel_maxmult  = controls%tdel_maxmult
     iheat         = controls%iheat
+    icoulomb      = controls%icoulomb
     changemxt     = controls%changemxt
     tolt9         = controls%tolt9
     t9nse         = controls%t9nse
@@ -598,6 +606,7 @@ Contains
       Write(lun_out,'(a,i0,a)')      '  nzone = ',nzone,','
       Write(lun_out,'(a,i0,a)')      '  iweak0 = ',iweak0,','
       Write(lun_out,'(a,i0,a)')      '  iscrn = ',iscrn,','
+      Write(lun_out,'(a,i0,a)')      '  icoulomb = ',icoulomb,','
       Write(lun_out,'(a,i0,a)')      '  iprocess = ',iprocess,','
       Write(lun_out,'(a,i0,a)')      '  nzbatchmx = ',nzbatchmx,','
       Write(lun_out,'(a,i0,a)')      '  isolv = ',isolv,','
@@ -675,6 +684,7 @@ Contains
     Call parallel_bcast(controls%nzone)
     Call parallel_bcast(controls%iweak0)
     Call parallel_bcast(controls%iscrn)
+    Call parallel_bcast(controls%icoulomb)
     Call parallel_bcast(controls%iprocess)
     Call parallel_bcast(controls%nzbatchmx)
     Call parallel_bcast(controls%isolv)
@@ -737,12 +747,12 @@ Contains
     Character(80) :: description(3), ev_file_base, bin_file_base, data_dir
     Character(80), Allocatable :: inab_files(:), thermo_files(:)
     Character(5), Allocatable :: output_nuclei(:)
-    Integer :: szone, nzone, iweak0, iscrn, iprocess, nzbatchmx
+    Integer :: szone, nzone, iweak0, iscrn, icoulomb, iprocess, nzbatchmx
     Integer :: isolv, kstmx, kitmx, ijac, iconvc
     Integer :: iheat, ineutrino, idiag, itsout, nnucout
     Real(dp) :: changemx, yacc, tolm, tolc, ymin, tdel_maxmult
     Real(dp) :: changemxt, tolt9, t9nse
-    Namelist /xnet_controls/ description, szone, nzone, iweak0, iscrn, iprocess, nzbatchmx, isolv, &
+    Namelist /xnet_controls/ description, szone, nzone, iweak0, iscrn, icoulomb, iprocess, nzbatchmx, isolv, &
       & kstmx, kitmx, ijac, iconvc, changemx, yacc, tolm, tolc, ymin, tdel_maxmult, iheat, &
       & changemxt, tolt9, t9nse, ineutrino, idiag, itsout, ev_file_base, bin_file_base, data_dir, &
       & nnucout, output_nuclei, inab_files, thermo_files, include_files
@@ -857,6 +867,7 @@ Contains
     nzone         = controls%nzone
     iweak0        = controls%iweak0
     iscrn         = controls%iscrn
+    icoulomb      = controls%icoulomb
     iprocess      = controls%iprocess
     nzbatchmx     = controls%nzbatchmx
     isolv         = controls%isolv
@@ -917,6 +928,7 @@ Contains
     controls%nzone         = nzone
     controls%iweak0        = iweak0
     controls%iscrn         = iscrn
+    controls%icoulomb      = icoulomb
     controls%iprocess      = iprocess
     controls%nzbatchmx     = nzbatchmx
     controls%isolv         = isolv

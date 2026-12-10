@@ -144,6 +144,7 @@ behave differently there.
 | `iprocess` | `0` | `>0` preprocesses the ASCII network (`sunet`, `netwinv`, `netsu`, ...) in `data_dir` before loading; `<=0` loads prepared files. |
 | `iweak0` | `1` | `>0` strong and weak reactions; `0` strong only; `<0` weak only. Below T9 = 0.01, a zone with `iweak0 /= 0` uses weak reactions only. |
 | `iscrn` | `1` | `>0` applies plasma screening, also in NSE; `<=0` disables it. |
+| `icoulomb` | `1` | `>0` includes EOS Coulomb corrections; `<=0` omits them. This setting is independent of `iscrn`. Legacy `EOS=HELMHOLTZ` requires `icoulomb > 0`. |
 | `ineutrino` | `0` | Nonzero includes neutrino-capture reactions, using the neutrino flux and temperature columns of each trajectory file. Not supported by the library. |
 
 **Zones and input files**

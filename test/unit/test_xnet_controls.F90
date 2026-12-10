@@ -17,6 +17,7 @@ Program test_xnet_controls
 
   ! The source include supplies the actual compiled defaults used by programmatic callers.
   Call set_xnet_controls_defaults(controls)
+  If ( controls%icoulomb /= 1 ) Error Stop 'default EOS Coulomb correction must be enabled'
   Call validate_xnet_controls(controls,ierr,message)
   If ( ierr /= 0 ) Error Stop 'compiled XNet controls defaults failed validation: '//trim(message)
   If ( controls%nzone /= 1 .or. controls%isolv /= 1 .or. controls%kstmx /= 9999 ) Then
@@ -154,6 +155,7 @@ Contains
     original%nzone = 3
     original%iweak0 = -1
     original%iscrn = 0
+    original%icoulomb = -1
     original%iprocess = 1
     original%nzbatchmx = 2
     original%isolv = solver
@@ -204,6 +206,7 @@ Contains
     If ( ierr /= 0 ) Error Stop 'round-trip controls could not be read: '//trim(message)
 
     If ( any(restored%description /= original%description) ) Error Stop 'round trip lost description'
+    If ( restored%icoulomb /= original%icoulomb ) Error Stop 'round trip lost icoulomb'
     If ( restored%szone /= original%szone .or. restored%nzone /= original%nzone ) Then
       Error Stop 'round trip lost szone or nzone'
     EndIf
