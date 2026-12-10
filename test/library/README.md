@@ -157,6 +157,10 @@ GPU faults. The fake interfaces provide no numerical implementation and are
 not linked into normal consumers. MAGMA's void destructor is outside the
 failure-injection scope.
 
+The `readiness` case calls `gpu_check_device` before initialization, after
+successful initialization, and after finalization in the CUDA, HIP, and
+OpenACC models. It checks the returned status and diagnostic directly.
+
 The OpenACC model calls the production initializer and OpenACC wrapper with
 host-only runtime declarations. It checks nonnegative queue IDs, both named
 special async values, invalid negative IDs, borrowed resources and cleanup.
@@ -576,6 +580,31 @@ and direct process status. The checks compare API paths on one backend;
 they do not supply an independent scientific reference, CPU/GPU tolerance
 policy, performance result, or validation of GPU numerical-failure reporting.
 Existing CPU comparisons and failure policy are unchanged.
+
+### Standalone GPU lifecycle probe
+
+With a dense GPU archive built with `MPI_MODE=OFF`, build the separate
+`gpu-lifecycle-probe` target using the same `XNET_CONFIG` as the GPU consumer.
+CUDA/cuBLAS uses a Linux linker that supports `--wrap` to intercept only the
+two batched LU calls in this executable. All uninjected calls reach cuBLAS.
+
+```sh
+make -C test/library XNET_CONFIG=../../build/library-gpu/xnet-config.mk \
+  BUILD_DIR=build-gpu gpu-lifecycle-probe
+python3 -B test/library/run_gpu_lifecycle_checks.py \
+  --executable test/library/build-gpu/gpu_lifecycle_probe \
+  --work-dir /path/to/new-results --cublas
+```
+
+Use Python 3.8 or newer. Supply `--launcher` with the required one-rank GPU
+placement flags on a managed facility. Omit `--cublas` for HIP/ROCm.
+The mapped control requires real device execution, zero factor and solve
+`info`, and a finite relative residual at most `1e-12`, normalized by the
+fixture's original right-hand side. The ROCm negative mapping case omits only
+the device mapping for the factorization's `info` array.
+The cuBLAS cases inject status 13 separately into factorization and solve.
+Each fatal case checks direct process status and the diagnostic, and the
+cuBLAS call trace confirms failed factorization never reaches the solve.
 
 ### Per-call GPU output and application host teams
 
